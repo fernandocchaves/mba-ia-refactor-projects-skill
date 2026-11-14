@@ -1,14 +1,47 @@
-const express = require('express');
-const AppManager = require('./AppManager');
-const { config } = require('./utils');
+const express = require("express");
 
-const app = express();
-app.use(express.json());
+const { settings } = require("./config/settings");
+const { createApiController } = require("./controllers/apiController");
+const { DatabaseClient, initializeDatabase } = require("./lib/database");
+const { errorHandler } = require("./lib/errors");
+const { createCourseModel } = require("./models/courseModel");
+const { createEnrollmentModel } = require("./models/enrollmentModel");
+const { createUserModel } = require("./models/userModel");
+const { createApiRoutes } = require("./routes/apiRoutes");
+const { createCheckoutService } = require("./services/checkoutService");
 
-const manager = new AppManager();
-manager.initDb();
-manager.setupRoutes(app);
+async function createApp() {
+  const app = express();
+  const database = new DatabaseClient(settings.dbPath);
+  const cache = new Map();
 
-app.listen(config.port, () => {
-    console.log(`Frankenstein LMS rodando na porta ${config.port}...`);
-});
+  await initializeDatabase(database);
+
+  const userModel = createUserModel(database);
+  const courseModel = createCourseModel(database);
+  const enrollmentModel = createEnrollmentModel(database);
+  const checkoutService = createCheckoutService({
+    database,
+    userModel,
+    courseModel,
+    enrollmentModel,
+    cache,
+  });
+  const controller = createApiController({
+    settings,
+    database,
+    userModel,
+    enrollmentModel,
+    checkoutService,
+    cache,
+  });
+
+  app.use(express.json());
+  app.use(createApiRoutes(controller));
+  app.use(errorHandler);
+  app.locals.database = database;
+
+  return app;
+}
+
+module.exports = { createApp };

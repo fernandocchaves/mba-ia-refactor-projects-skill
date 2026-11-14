@@ -1,6 +1,6 @@
-from database import db
 from datetime import datetime
-import json
+
+from database import db
 
 class Task(db.Model):
     __tablename__ = 'tasks'
@@ -17,8 +17,8 @@ class Task(db.Model):
     due_date = db.Column(db.DateTime, nullable=True)
     tags = db.Column(db.String(500), nullable=True)
 
-    user = db.relationship('User', backref='tasks')
-    category = db.relationship('Category', backref='tasks')
+    user = db.relationship('User', backref=db.backref('tasks', lazy='selectin'))
+    category = db.relationship('Category', backref=db.backref('tasks', lazy='selectin'))
 
     def to_dict(self):
         data = {}
@@ -33,6 +33,7 @@ class Task(db.Model):
         data['updated_at'] = str(self.updated_at)
         data['due_date'] = str(self.due_date) if self.due_date else None
         data['tags'] = self.tags.split(',') if self.tags else []
+        data['overdue'] = self.is_overdue()
         return data
 
     def validate_status(self, new_status):

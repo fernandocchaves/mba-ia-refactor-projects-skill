@@ -1,27 +1,35 @@
 import smtplib
 from datetime import datetime
 
+from flask import current_app
+
 class NotificationService:
     def __init__(self):
         self.notifications = []
-        self.email_host = 'smtp.gmail.com'
-        self.email_port = 587
-        self.email_user = 'taskmanager@gmail.com'
-        self.email_password = 'senha123'
 
     def send_email(self, to, subject, body):
-        try:
+        email_host = current_app.config.get('SMTP_HOST')
+        email_user = current_app.config.get('SMTP_USER')
+        email_password = current_app.config.get('SMTP_PASSWORD')
+        email_port = current_app.config.get('SMTP_PORT', 587)
+        use_tls = current_app.config.get('SMTP_USE_TLS', True)
 
-            server = smtplib.SMTP(self.email_host, self.email_port)
-            server.starttls()
-            server.login(self.email_user, self.email_password)
+        if not email_host or not email_user or not email_password:
+            current_app.logger.info('SMTP not configured; skipping email to %s', to)
+            return False
+
+        try:
+            server = smtplib.SMTP(email_host, email_port)
+            if use_tls:
+                server.starttls()
+            server.login(email_user, email_password)
             message = f"Subject: {subject}\n\n{body}"
-            server.sendmail(self.email_user, to, message)
+            server.sendmail(email_user, to, message)
             server.quit()
-            print(f"Email enviado para {to}")
+            current_app.logger.info('Email enviado para %s', to)
             return True
         except Exception as e:
-            print(f"Erro ao enviar email: {str(e)}")
+            current_app.logger.warning('Erro ao enviar email: %s', str(e))
             return False
 
     def notify_task_assigned(self, user, task):
