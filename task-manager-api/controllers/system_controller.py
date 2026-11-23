@@ -1,9 +1,9 @@
-from datetime import datetime
+from utils.helpers import isoformat, utcnow
 
 
 def index():
-    return {"message": "Task Manager API", "version": "2.0"}, 200
+    return {"message": "Task Manager API", "version": "2.1"}, 200
 
 
 def health():
-    return {"status": "ok", "timestamp": str(datetime.utcnow())}, 200
+    return {"status": "ok", "timestamp": isoformat(utcnow())}, 200

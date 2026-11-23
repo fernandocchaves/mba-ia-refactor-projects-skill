@@ -1,14 +1,27 @@
 @baseUrl = http://localhost:3000
+@adminToken = troque-pelo-ADMIN_TOKEN
 
-### Checkout - sucesso
+### Checkout - sucesso (campos descritivos)
 POST {{baseUrl}}/api/checkout
 Content-Type: application/json
 
 {
-  "usr": "Guilherme",
-  "eml": "gui@fullcycle.com.br",
+  "name": "Guilherme",
+  "email": "gui@fullcycle.com.br",
+  "password": "senhaforte",
+  "courseId": 2,
+  "cardNumber": "4111222233334444"
+}
+
+### Checkout - campos legados (usr/eml/pwd/c_id/card) continuam aceitos
+POST {{baseUrl}}/api/checkout
+Content-Type: application/json
+
+{
+  "usr": "Ana",
+  "eml": "ana@teste.com",
   "pwd": "senhaforte",
-  "c_id": 2,
+  "c_id": 1,
   "card": "4111222233334444"
 }
 
@@ -17,15 +30,17 @@ POST {{baseUrl}}/api/checkout
 Content-Type: application/json
 
 {
-  "usr": "João",
-  "eml": "joao@teste.com",
-  "pwd": "123",
-  "c_id": 1,
-  "card": "5111222233334444"
+  "name": "João",
+  "email": "joao@teste.com",
+  "password": "senhaforte",
+  "courseId": 1,
+  "cardNumber": "5111222233334444"
 }
 
-### Relatório financeiro administrativo
+### Relatório financeiro administrativo (401 sem credencial)
 GET {{baseUrl}}/api/admin/financial-report
+Authorization: Bearer {{adminToken}}
 
-### Deletar usuário
+### Deletar usuário (401 sem credencial)
 DELETE {{baseUrl}}/api/users/1
+Authorization: Bearer {{adminToken}}

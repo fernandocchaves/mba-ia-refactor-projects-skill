@@ -1,4 +1,5 @@
 from flask import jsonify
+from werkzeug.exceptions import HTTPException
 
 
 class AppError(Exception):
@@ -16,6 +17,11 @@ def register_error_handlers(app):
         if error.details is not None:
             payload["details"] = error.details
         return jsonify(payload), error.status_code
+
+    @app.errorhandler(HTTPException)
+    def handle_http_error(error):
+        # 404/405/400 do proprio Flask mantem o status (antes viravam 500).
+        return jsonify({"error": error.description, "success": False}), error.code
 
     @app.errorhandler(Exception)
     def handle_unexpected_error(error):

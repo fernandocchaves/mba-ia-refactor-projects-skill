@@ -132,7 +132,13 @@ def reset_database():
 
 
 def run_select_query(query):
-    rows = get_db().execute(query).fetchall()
+    # query_only garante leitura mesmo que o texto engane a checagem de prefixo.
+    db = get_db()
+    db.execute("PRAGMA query_only = ON")
+    try:
+        rows = db.execute(query).fetchall()
+    finally:
+        db.execute("PRAGMA query_only = OFF")
     return [dict(row) for row in rows]
 
 

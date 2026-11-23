@@ -67,7 +67,10 @@ Use este catálogo na Fase 2 para detectar achados arquiteturais, de segurança,
 - Sinais de detecção:
   - endpoints admin públicos;
   - token fake;
-  - ausência de middleware/guard em rotas destrutivas.
+  - ausência de middleware/guard em rotas destrutivas;
+  - proteção parcial: só rotas `/admin/*` exigem credencial enquanto listagens de dados pessoais, mudanças de estado ou relatórios seguem abertos;
+  - login que não emite credencial verificável (devolve só o usuário).
+- Correção: padrão 13 do `refactoring-playbook.md`. O finding deve listar todas as rotas afetadas para que a Fase 3 cubra cada uma.
 
 ### 7. Weak Password Storage
 
@@ -160,6 +163,16 @@ Use este catálogo na Fase 2 para detectar achados arquiteturais, de segurança,
   - campos abreviados ou confusos;
   - códigos de status sem consistência.
 
+### 16. Magic Numbers / Hardcoded Business Rules
+
+- Severidade padrão: `LOW`
+- Descrição: limites, faixas de desconto, listas de valores válidos e códigos de status aparecem como literais soltos dentro da lógica.
+- Sinais de detecção:
+  - números sem nome em condicionais (`if total > 10000: desconto = total * 0.1`);
+  - listas de categorias/status declaradas inline e repetidas;
+  - strings de status comparadas em vários pontos.
+- Correção: extrair para constantes nomeadas ou configuração do domínio (playbook, padrão 7).
+
 ## Regras de priorização
 
 Se um mesmo trecho se enquadrar em múltiplos anti-patterns:
@@ -172,7 +185,7 @@ Se um mesmo trecho se enquadrar em múltiplos anti-patterns:
 
 Um finding só é válido quando inclui:
 
-- severidade correta;
+- severidade correta (a padrão deste catálogo; se divergir, com justificativa no `Impact`);
 - arquivo e linha;
 - evidência objetiva;
 - impacto claro;

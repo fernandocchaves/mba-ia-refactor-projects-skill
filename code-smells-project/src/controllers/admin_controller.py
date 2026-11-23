@@ -1,24 +1,21 @@
-from flask import current_app, request
+import sqlite3
 
-from src.middlewares.error_handler import ForbiddenError, ValidationError
+from flask import current_app
+
+from src.middlewares.error_handler import ValidationError
 from src.models.database import reset_database, run_select_query
 
 
-def ensure_admin_access():
-    configured_token = current_app.config.get("ADMIN_TOKEN")
-    request_token = request.headers.get("X-Admin-Token")
-    if not configured_token or request_token != configured_token:
-        raise ForbiddenError("Acesso administrativo negado")
+# Autorizacao (papel admin) e feita pelo middleware central em src/middlewares/auth.py.
 
 
 def reset_data():
-    ensure_admin_access()
     reset_database()
+    current_app.logger.warning("Banco de dados resetado por administrador")
     return {"mensagem": "Banco de dados resetado", "sucesso": True}
 
 
 def run_admin_query(data):
-    ensure_admin_access()
     if not data:
         raise ValidationError("Dados invalidos")
 
@@ -28,5 +25,8 @@ def run_admin_query(data):
     if not query.upper().startswith("SELECT"):
         raise ValidationError("Somente queries SELECT sao permitidas")
 
-    result = run_select_query(query)
+    try:
+        result = run_select_query(query)
+    except sqlite3.Error as error:
+        raise ValidationError(f"Query invalida: {error}")
     return {"dados": result, "sucesso": True}

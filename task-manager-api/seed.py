@@ -13,29 +13,29 @@ def seed_data():
     with app.app_context():
         init_db(app)
 
-        Task.query.delete()
-        User.query.delete()
-        Category.query.delete()
+        db.session.execute(db.delete(Task))
+        db.session.execute(db.delete(User))
+        db.session.execute(db.delete(Category))
         db.session.commit()
 
         u1 = User()
         u1.name = 'João Silva'
         u1.email = 'joao@email.com'
-        u1.set_password('1234')
+        u1.set_password('joao@1234')
         u1.role = 'admin'
         db.session.add(u1)
 
         u2 = User()
         u2.name = 'Maria Santos'
         u2.email = 'maria@email.com'
-        u2.set_password('abcd')
+        u2.set_password('maria@1234')
         u2.role = 'user'
         db.session.add(u2)
 
         u3 = User()
         u3.name = 'Pedro Oliveira'
         u3.email = 'pedro@email.com'
-        u3.set_password('pass')
+        u3.set_password('pedro@1234')
         u3.role = 'manager'
         db.session.add(u3)
 
@@ -96,9 +96,8 @@ def seed_data():
 
         db.session.commit()
         print("Seed concluído com sucesso!")
-        print(f"  {User.query.count()} usuários")
-        print(f"  {Category.query.count()} categorias")
-        print(f"  {Task.query.count()} tasks")
+        for label, model in (("usuários", User), ("categorias", Category), ("tasks", Task)):
+            print(f"  {db.session.scalar(db.select(db.func.count(model.id)))} {label}")
 
 if __name__ == '__main__':
     seed_data()

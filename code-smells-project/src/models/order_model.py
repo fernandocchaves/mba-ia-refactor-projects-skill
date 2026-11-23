@@ -4,6 +4,19 @@ from .database import get_db
 from .product_model import get_products_by_ids
 
 
+STATUS_PENDENTE = "pendente"
+STATUS_APROVADO = "aprovado"
+STATUS_ENVIADO = "enviado"
+STATUS_ENTREGUE = "entregue"
+STATUS_CANCELADO = "cancelado"
+VALID_STATUSES = frozenset(
+    {STATUS_PENDENTE, STATUS_APROVADO, STATUS_ENVIADO, STATUS_ENTREGUE, STATUS_CANCELADO}
+)
+
+# Faixas de desconto do relatorio de vendas: (faturamento acima de, taxa), da maior para a menor.
+SALES_DISCOUNT_TIERS = ((10000, 0.10), (5000, 0.05), (1000, 0.02))
+
+
 def _build_order_map(rows):
     orders = OrderedDict()
     for row in rows:
@@ -36,26 +49,28 @@ def create_order(usuario_id, itens):
     product_ids = [item["produto_id"] for item in itens]
     products = get_products_by_ids(product_ids)
 
+    requested = OrderedDict()
+    for item in itens:
+        if item["quantidade"] <= 0:
+            raise ValueError("Quantidade deve ser maior que zero")
+        requested[item["produto_id"]] = requested.get(item["produto_id"], 0) + item["quantidade"]
+
     total = 0
     normalized_items = []
-    for item in itens:
-        product = products.get(item["produto_id"])
+    for produto_id, quantidade in requested.items():
+        product = products.get(produto_id)
         if product is None:
-            raise ValueError(f"Produto {item['produto_id']} nao encontrado")
-
-        quantidade = item["quantidade"]
-        if quantidade <= 0:
-            raise ValueError("Quantidade deve ser maior que zero")
+            raise ValueError(f"Produto {produto_id} nao encontrado")
         if product["estoque"] < quantidade:
             raise ValueError(f"Estoque insuficiente para {product['nome']}")
 
         total += product["preco"] * quantidade
-        normalized_items.append((item["produto_id"], quantidade, product["preco"]))
+        normalized_items.append((produto_id, quantidade, product["preco"]))
 
     cursor = db.cursor()
     cursor.execute(
-        "INSERT INTO pedidos (usuario_id, status, total) VALUES (?, 'pendente', ?)",
-        (usuario_id, total),
+        "INSERT INTO pedidos (usuario_id, status, total) VALUES (?, ?, ?)",
+        (usuario_id, STATUS_PENDENTE, total),
     )
     pedido_id = cursor.lastrowid
 
@@ -107,30 +122,31 @@ def update_order_status(pedido_id, novo_status):
     return cursor.rowcount > 0
 
 
+def _discount_rate(faturamento):
+    for threshold, rate in SALES_DISCOUNT_TIERS:
+        if faturamento > threshold:
+            return rate
+    return 0
+
+
 def sales_report():
     db = get_db()
     total_pedidos = db.execute("SELECT COUNT(*) FROM pedidos").fetchone()[0]
     faturamento = db.execute("SELECT COALESCE(SUM(total), 0) FROM pedidos").fetchone()[0]
-    pendentes = db.execute("SELECT COUNT(*) FROM pedidos WHERE status = 'pendente'").fetchone()[0]
-    aprovados = db.execute("SELECT COUNT(*) FROM pedidos WHERE status = 'aprovado'").fetchone()[0]
-    cancelados = db.execute("SELECT COUNT(*) FROM pedidos WHERE status = 'cancelado'").fetchone()[0]
+    por_status = dict(
+        db.execute("SELECT status, COUNT(*) FROM pedidos GROUP BY status").fetchall()
+    )
 
-    desconto = 0
-    if faturamento > 10000:
-        desconto = faturamento * 0.1
-    elif faturamento > 5000:
-        desconto = faturamento * 0.05
-    elif faturamento > 1000:
-        desconto = faturamento * 0.02
+    desconto = faturamento * _discount_rate(faturamento)
 
     return {
         "total_pedidos": total_pedidos,
         "faturamento_bruto": round(faturamento, 2),
         "desconto_aplicavel": round(desconto, 2),
         "faturamento_liquido": round(faturamento - desconto, 2),
-        "pedidos_pendentes": pendentes,
-        "pedidos_aprovados": aprovados,
-        "pedidos_cancelados": cancelados,
+        "pedidos_pendentes": por_status.get(STATUS_PENDENTE, 0),
+        "pedidos_aprovados": por_status.get(STATUS_APROVADO, 0),
+        "pedidos_cancelados": por_status.get(STATUS_CANCELADO, 0),
         "ticket_medio": round(faturamento / total_pedidos, 2) if total_pedidos else 0,
     }
 

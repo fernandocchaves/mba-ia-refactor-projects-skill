@@ -1,30 +1,18 @@
 const { AppError } = require("../lib/errors");
 
-function createApiController({
-  settings,
-  database,
-  userModel,
-  enrollmentModel,
-  checkoutService,
-  cache,
-}) {
-  function ensureAdmin(req) {
-    const token = req.header("X-Admin-Token");
-    if (!settings.adminToken || token !== settings.adminToken) {
-      throw new AppError("Acesso administrativo negado", 403);
-    }
-  }
-
+// Autorizacao fica no middleware central (src/middlewares/auth.js);
+// o controller apenas faz binding HTTP e delega para services/models.
+function createApiController({ settings, enrollmentModel, checkoutService, userService, cache }) {
   return {
     index(_req, res) {
       res.status(200).json({
         service: "frankenstein-lms",
-        version: "2.0.0",
+        version: "2.1.0",
         endpoints: {
-          checkout: "/api/checkout",
-          financialReport: "/api/admin/financial-report",
-          deleteUser: "/api/users/:id",
-          health: "/health",
+          checkout: "POST /api/checkout",
+          financialReport: "GET /api/admin/financial-report (admin)",
+          deleteUser: "DELETE /api/users/:id (admin)",
+          health: "GET /health",
         },
       });
     },
@@ -40,18 +28,17 @@ function createApiController({
 
     async checkout(req, res, next) {
       try {
-        const result = await checkoutService.execute(req.body || {});
-        res.status(200).json(result);
+        const data = await checkoutService.execute(req.body || {});
+        res.status(200).json({ success: true, message: "Checkout realizado com sucesso", data });
       } catch (error) {
         next(error);
       }
     },
 
-    async financialReport(req, res, next) {
+    async financialReport(_req, res, next) {
       try {
-        ensureAdmin(req);
-        const report = await enrollmentModel.buildFinancialReport();
-        res.status(200).json(report);
+        const data = await enrollmentModel.buildFinancialReport();
+        res.status(200).json({ success: true, data });
       } catch (error) {
         next(error);
       }
@@ -65,26 +52,12 @@ function createApiController({
       }
 
       try {
-        ensureAdmin(req);
-        const user = await userModel.findById(id);
-        if (!user) {
-          throw new AppError("Usuario nao encontrado", 404);
-        }
-
-        await database.exec("BEGIN TRANSACTION");
-        await userModel.deleteWithDependencies(id);
-        await database.exec("COMMIT");
-
+        await userService.deleteUser(id);
         res.status(200).json({
           success: true,
           message: "Usuario e dependencias removidos com sucesso.",
         });
       } catch (error) {
-        try {
-          await database.exec("ROLLBACK");
-        } catch (_rollbackError) {
-          // no-op
-        }
         next(error);
       }
     },

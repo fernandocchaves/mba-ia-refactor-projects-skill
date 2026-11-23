@@ -290,6 +290,143 @@ def create_app():
     return app
 ```
 
+### 13. Middleware de autenticação e autorização centralizado (deny-by-default)
+
+Quando usar:
+
+- a auditoria registrou `Missing Authentication / Authorization` em qualquer severidade;
+- rotas que listam dados pessoais, alteram estado ou expõem relatórios respondem sem credencial;
+- existe login, mas ele não emite credencial verificável (token fake, ou devolve só o usuário);
+- a proteção existe apenas em parte das rotas (por exemplo, só em `/admin/*`).
+
+Regra central: **o escopo da correção é toda rota citada no finding, não apenas as administrativas.** Proteger `/admin/*` com um header estático e deixar listagens, mudanças de status e relatórios abertos **não** resolve o finding.
+
+Passo 1 — Montar a matriz de acesso a partir da auditoria, antes de codar:
+
+| Rota | Política | Motivo |
+|---|---|---|
+| `POST /login`, `POST /usuarios` (cadastro), `GET /health` | `public` | entrada do fluxo de autenticação / monitoramento |
+| `GET /produtos` (catálogo) | `public` | dado não sensível |
+| `GET /usuarios` | `role:admin` | lista dados pessoais |
+| `GET /usuarios/<id>`, `GET /pedidos/usuario/<id>` | `owner_or_admin` | dado do próprio usuário |
+| `POST /pedidos` | `authenticated` | identidade vem do token, não do corpo |
+| `GET /pedidos`, `PUT /pedidos/<id>/status`, `GET /relatorios/*`, `/admin/*` | `role:admin` | operação administrativa ou dado agregado |
+
+- toda rota citada no campo `Description`/`Evidence` do finding precisa aparecer na matriz com política diferente de `public`;
+- toda rota da aplicação precisa ter uma linha: rota sem política é falha, não "pública por omissão".
+
+Passo 2 — Implementar um único ponto de enforcement, com política declarada junto da rota e **negação por padrão**:
+
+Antes:
+
+```python
+def ensure_admin_access():
+    if request.headers.get("X-Admin-Token") != current_app.config["ADMIN_TOKEN"]:
+        raise ForbiddenError("Acesso negado")
+
+@api_bp.get("/usuarios")          # aberta
+def list_users(): ...
+
+@api_bp.post("/admin/reset-db")   # protegida só aqui, dentro do controller
+def reset_database():
+    ensure_admin_access()
+    ...
+```
+
+Depois (Flask):
+
+```python
+# middlewares/auth.py
+from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
+
+PUBLIC, AUTHENTICATED, OWNER_OR_ADMIN = "public", "authenticated", "owner_or_admin"
+
+def access(policy, roles=None, owner_arg=None):
+    """Declara a política da rota; é lida pelo enforcement central."""
+    def decorator(view):
+        view.access_policy = {"policy": policy, "roles": set(roles or ()), "owner_arg": owner_arg}
+        return view
+    return decorator
+
+def generate_token(user):
+    return _serializer().dumps({"sub": user["id"], "role": user["tipo"]})
+
+def enforce_access():
+    """Registrado com app.before_request: roda antes de TODA rota."""
+    view = current_app.view_functions.get(request.endpoint)
+    if view is None:            # 404/405: deixa o Flask responder
+        return
+    rule = getattr(view, "access_policy", None)
+    if rule is None:            # rota sem política declarada = configuração inválida
+        raise ForbiddenError("Rota sem politica de acesso")
+    if rule["policy"] == PUBLIC:
+        return
+    g.current_user = _authenticate_bearer()          # 401 se ausente/inválido/expirado
+    if rule["roles"] and g.current_user["role"] not in rule["roles"]:
+        raise ForbiddenError("Acesso negado")         # 403
+    if rule["policy"] == OWNER_OR_ADMIN:
+        owner_id = request.view_args.get(rule["owner_arg"])
+        if g.current_user["role"] != "admin" and g.current_user["id"] != owner_id:
+            raise ForbiddenError("Acesso negado")
+
+# app.py (composition root)
+app.before_request(enforce_access)
+
+# routes
+@api_bp.get("/usuarios")
+@access(AUTHENTICATED, roles={"admin"})
+def list_users(): ...
+```
+
+Equivalente em Express:
+
+```javascript
+// middlewares/auth.js
+function access(policy, { roles = [], ownerParam } = {}) {
+  return (req, res, next) => {
+    if (policy === "public") return next();
+    const user = authenticateBearer(req);               // lança 401
+    if (roles.length && !roles.includes(user.role)) throw new ForbiddenError();
+    if (policy === "owner_or_admin" && user.role !== "admin" && String(user.id) !== req.params[ownerParam]) {
+      throw new ForbiddenError();
+    }
+    req.user = user;
+    next();
+  };
+}
+
+// routes: a política é argumento obrigatório de cada rota
+router.get("/users", access("authenticated", { roles: ["admin"] }), userController.list);
+// fallback deny-by-default para rotas montadas sem política
+router.use(requireDeclaredPolicy);
+```
+
+Regras de implementação:
+
+- login deve emitir credencial assinada e com expiração (JWT, `itsdangerous`, sessão server-side); nunca devolver só o objeto do usuário;
+- assinar com `SECRET_KEY` vinda de configuração, nunca com chave hardcoded;
+- identidade e papel vêm do token validado, não do corpo da requisição (`usuario_id` no payload só é aceito se for o próprio usuário ou se o chamador for admin);
+- 401 = credencial ausente/inválida/expirada; 403 = autenticado sem permissão;
+- deixar passar `OPTIONS` (preflight CORS) e rotas inexistentes (404/405) sem exigir token;
+- falhar o boot (`create_app`) se alguma rota registrada não tiver política, para que rotas novas não nasçam abertas;
+- remover tokens estáticos compartilhados (`X-Admin-Token`) quando a autorização por papel os substituir, ou mantê-los apenas para automação documentada;
+- checagens de ownership que dependem do recurso (ex.: pedido pertence ao usuário) ficam no controller, usando `g.current_user` / `req.user`.
+
+Passo 3 — Validar a cobertura de forma objetiva (obrigatório para considerar o finding resolvido):
+
+- iterar sobre o mapa de rotas (`app.url_map` / `router.stack`) e falhar se alguma rota não tiver política declarada;
+- para **cada** rota da matriz com política diferente de `public`, registrar no smoke test:
+  - sem credencial → `401`;
+  - token forjado ou expirado → `401`;
+  - papel insuficiente (ex.: cliente em rota admin, ou cliente acessando recurso de outro usuário) → `403`;
+  - papel correto → status de sucesso original (`200`/`201`);
+- rotas `public` continuam respondendo sem credencial.
+
+Anti-exemplo (não aceitar como correção do finding):
+
+- proteger apenas `/admin/*` e manter `GET /usuarios`, `GET /pedidos`, `PUT /pedidos/<id>/status` ou `GET /relatorios/*` respondendo `200` sem credencial;
+- checagem de acesso copiada dentro de cada controller, sem enforcement central — basta esquecer uma chamada para reabrir a rota.
+
 ## Estratégia de validação após transformação
 
 - subir a aplicação com a nova estrutura;

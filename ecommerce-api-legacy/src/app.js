@@ -9,6 +9,7 @@ const { createEnrollmentModel } = require("./models/enrollmentModel");
 const { createUserModel } = require("./models/userModel");
 const { createApiRoutes } = require("./routes/apiRoutes");
 const { createCheckoutService } = require("./services/checkoutService");
+const { createUserService } = require("./services/userService");
 
 async function createApp() {
   const app = express();
@@ -27,17 +28,17 @@ async function createApp() {
     enrollmentModel,
     cache,
   });
+  const userService = createUserService({ database, userModel });
   const controller = createApiController({
     settings,
-    database,
-    userModel,
     enrollmentModel,
     checkoutService,
+    userService,
     cache,
   });
 
   app.use(express.json());
-  app.use(createApiRoutes(controller));
+  app.use(createApiRoutes(controller, settings));
   app.use(errorHandler);
   app.locals.database = database;
 

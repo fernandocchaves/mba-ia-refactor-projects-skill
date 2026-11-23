@@ -64,7 +64,8 @@ Use este checklist ao final da Fase 3 para comprovar que a análise, a auditoria
 - models, routes/views e controllers claramente separados;
 - error handling centralizado em middleware, handler ou camada equivalente;
 - ponto de entrada/composition root identificável;
-- evidência de boot e de resposta de endpoints preservados.
+- evidência de boot e de resposta de endpoints preservados;
+- quando houver finding de `Missing Authentication / Authorization`: matriz rota → política e smoke test mostrando, para **cada** rota protegida, `401` sem credencial, `403` com papel insuficiente e sucesso com papel correto. Se alguma rota citada no finding ainda responder sem credencial, o item "Endpoints originais respondem corretamente" não pode ser marcado e o finding deve constar como pendente.
 
 ## Exemplo preenchido
 

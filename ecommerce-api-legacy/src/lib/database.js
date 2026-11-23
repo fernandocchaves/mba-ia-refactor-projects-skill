@@ -1,9 +1,33 @@
-const sqlite3 = require("sqlite3").verbose();
+const sqlite3 = require("sqlite3");
+
+const { PAYMENT_STATUS } = require("../config/constants");
 
 class DatabaseClient {
   constructor(filename) {
     this.db = new sqlite3.Database(filename);
     this.db.run("PRAGMA foreign_keys = ON");
+    this.transactionQueue = Promise.resolve();
+  }
+
+  // A conexao SQLite e unica: transacoes concorrentes colidiriam
+  // ("cannot start a transaction within a transaction"). A fila serializa
+  // cada unidade de trabalho e garante COMMIT/ROLLBACK.
+  withTransaction(work) {
+    const run = async () => {
+      await this.exec("BEGIN IMMEDIATE TRANSACTION");
+      try {
+        const result = await work();
+        await this.exec("COMMIT");
+        return result;
+      } catch (error) {
+        await this.exec("ROLLBACK").catch(() => {});
+        throw error;
+      }
+    };
+
+    const result = this.transactionQueue.then(run, run);
+    this.transactionQueue = result.catch(() => {});
+    return result;
   }
 
   run(sql, params = []) {
@@ -138,7 +162,7 @@ async function initializeDatabase(database) {
     );
     await database.run(
       "INSERT INTO payments (enrollment_id, amount, status) VALUES (?, ?, ?)",
-      [enrollment.lastID, 997.0, "PAID"]
+      [enrollment.lastID, 997.0, PAYMENT_STATUS.PAID]
     );
   }
 }

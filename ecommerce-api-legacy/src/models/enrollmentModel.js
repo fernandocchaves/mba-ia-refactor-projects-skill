@@ -1,3 +1,5 @@
+const { PAYMENT_STATUS } = require("../config/constants");
+
 function createEnrollmentModel(database) {
   return {
     async create({ userId, courseId }) {
@@ -48,12 +50,12 @@ function createEnrollmentModel(database) {
           course: course.title,
           revenue: courseRows.reduce(
             (total, row) =>
-              total + (row.payment_status === "PAID" ? row.amount : 0),
+              total + (row.payment_status === PAYMENT_STATUS.PAID ? row.amount : 0),
             0
           ),
           students: courseRows.map((row) => ({
             student: row.user_name,
-            paid: row.payment_status === "PAID" ? row.amount : 0,
+            paid: row.payment_status === PAYMENT_STATUS.PAID ? row.amount : 0,
           })),
         };
       });

@@ -97,6 +97,9 @@ Passos:
    - impacto;
    - recomendação;
 3. incluir anti-patterns arquiteturais, de segurança, qualidade, desempenho e APIs deprecated;
+   - a cobertura arquitetural é obrigatória: avaliar sempre os itens 1 a 3 e 9 do catálogo (God Class/Module, Business Logic in Routes, Data Access from HTTP Layer, Global Mutable State) e registrar cada um que tiver evidência, mesmo quando houver muitos findings de segurança;
+   - usar a severidade padrão do catálogo; se o contexto justificar outra, explicar o motivo no campo `Impact`;
+   - em findings de `Missing Authentication / Authorization`, listar cada rota afetada com arquivo e linha;
 4. resumir contagem total por severidade;
 5. salvar o relatório da Fase 2 em um arquivo Markdown na pasta `../reports/` do repositório;
 6. usar sempre o padrão de nome `audit-project-<n>.md`, onde `<n>` é o identificador numérico do projeto em execução no conjunto avaliado;
@@ -126,6 +129,7 @@ Passos:
    - `Controllers`: coordenação de casos de uso e orquestração do fluxo;
 4. criar serviços, utilitários ou adaptadores apenas quando necessário para reduzir acoplamento;
 5. eliminar ou reduzir os findings encontrados sem introduzir regressões funcionais;
+   - para findings de `Missing Authentication / Authorization`, aplicar o padrão 13 do playbook (middleware centralizado, deny-by-default) cobrindo **toda** rota citada no finding — não apenas as administrativas — e montar a matriz de acesso rota → política antes de editar;
 6. atualizar imports, bootstrap e wiring da aplicação;
 7. validar boot e endpoints críticos;
 8. preencher o checklist formal de validação definido em `validation-checklist.md`.
@@ -139,6 +143,7 @@ Depois da refatoração, execute validação compatível com a stack:
 - verificar que o processo inicia sem erro;
 - testar endpoint de healthcheck ou endpoint raiz;
 - testar ao menos um endpoint representativo por domínio principal;
+- para cada rota protegida pela matriz de acesso, comprovar `401` sem credencial, `403` com papel insuficiente e sucesso com papel correto;
 - registrar resultado da validação no resumo final.
 
 Se não houver suíte automatizada:

@@ -1,92 +1,92 @@
-const crypto = require("crypto");
-
+const {
+  APPROVED_CARD_PREFIX,
+  MIN_PASSWORD_LENGTH,
+  PAYMENT_STATUS,
+} = require("../config/constants");
 const { AppError } = require("../lib/errors");
+const { hashPassword, verifyPassword } = require("../lib/password");
 
-function hashPassword(password) {
-  const salt = crypto.randomBytes(16).toString("hex");
-  const hash = crypto.scryptSync(password, salt, 64).toString("hex");
-  return `${salt}:${hash}`;
+// Nomes descritivos sao o contrato atual; os abreviados do legado seguem aceitos como alias.
+function pick(payload, name, legacyAlias) {
+  return payload[name] !== undefined ? payload[name] : payload[legacyAlias];
 }
 
-function createCheckoutService({
-  database,
-  userModel,
-  courseModel,
-  enrollmentModel,
-  cache,
-}) {
-  function validatePayload(payload) {
-    const name = String(payload.usr || "").trim();
-    const email = String(payload.eml || "").trim().toLowerCase();
-    const password = String(payload.pwd || "").trim();
-    const courseId = Number.parseInt(payload.c_id, 10);
-    const cardNumber = String(payload.card || "").trim();
+function validatePayload(payload) {
+  const name = String(pick(payload, "name", "usr") || "").trim();
+  const email = String(pick(payload, "email", "eml") || "").trim().toLowerCase();
+  const password = String(pick(payload, "password", "pwd") || "");
+  const courseId = Number.parseInt(pick(payload, "courseId", "c_id"), 10);
+  const cardNumber = String(pick(payload, "cardNumber", "card") || "").replace(/\s+/g, "");
 
-    if (!name || !email || Number.isNaN(courseId) || !cardNumber) {
-      throw new AppError("Bad Request", 400);
-    }
-    if (!email.includes("@")) {
-      throw new AppError("Email invalido", 400);
-    }
-    if (password && password.length < 6) {
-      throw new AppError("Senha deve ter no minimo 6 caracteres", 400);
-    }
+  const missing = [];
+  if (!name) missing.push("name");
+  if (!email) missing.push("email");
+  if (!password) missing.push("password");
+  if (Number.isNaN(courseId)) missing.push("courseId");
+  if (!cardNumber) missing.push("cardNumber");
+  if (missing.length > 0) {
+    throw new AppError("Campos obrigatorios ausentes ou invalidos", 400, { fields: missing });
+  }
+  if (!email.includes("@")) {
+    throw new AppError("Email invalido", 400);
+  }
+  if (password.length < MIN_PASSWORD_LENGTH) {
+    throw new AppError(`Senha deve ter no minimo ${MIN_PASSWORD_LENGTH} caracteres`, 400);
+  }
 
-    return {
-      name,
-      email,
-      password: password || "change-me-now",
-      courseId,
-      cardNumber,
-    };
+  return { name, email, password, courseId, cardNumber };
+}
+
+function decidePayment(cardNumber) {
+  return cardNumber.startsWith(APPROVED_CARD_PREFIX)
+    ? PAYMENT_STATUS.PAID
+    : PAYMENT_STATUS.DENIED;
+}
+
+function createCheckoutService({ database, userModel, courseModel, enrollmentModel, cache }) {
+  async function resolveBuyer({ name, email, password }) {
+    const existing = await userModel.findByEmail(email);
+    if (!existing) {
+      return userModel.create({ name, email, passwordHash: hashPassword(password) });
+    }
+    // Conta existente: so compra em nome dela quem prova a senha.
+    if (!verifyPassword(password, existing.pass)) {
+      throw new AppError("Email ja cadastrado: senha invalida para esta conta", 401);
+    }
+    return existing.id;
   }
 
   return {
     async execute(payload) {
-      const { name, email, password, courseId, cardNumber } =
-        validatePayload(payload);
+      const input = validatePayload(payload);
 
-      const course = await courseModel.findActiveById(courseId);
+      const course = await courseModel.findActiveById(input.courseId);
       if (!course) {
         throw new AppError("Curso nao encontrado", 404);
       }
 
-      const status = cardNumber.startsWith("4") ? "PAID" : "DENIED";
-      if (status === "DENIED") {
+      const status = decidePayment(input.cardNumber);
+      if (status === PAYMENT_STATUS.DENIED) {
         throw new AppError("Pagamento recusado", 400);
       }
 
-      await database.exec("BEGIN TRANSACTION");
-      try {
-        let user = await userModel.findByEmail(email);
-        let userId = user ? user.id : null;
-
-        if (!userId) {
-          userId = await userModel.create({
-            name,
-            email,
-            passwordHash: hashPassword(password),
-          });
-        }
-
-        const enrollmentId = await enrollmentModel.create({ userId, courseId });
+      const { userId, enrollmentId } = await database.withTransaction(async () => {
+        const buyerId = await resolveBuyer(input);
+        const newEnrollmentId = await enrollmentModel.create({
+          userId: buyerId,
+          courseId: input.courseId,
+        });
         await enrollmentModel.createPayment({
-          enrollmentId,
+          enrollmentId: newEnrollmentId,
           amount: course.price,
           status,
         });
-        await enrollmentModel.addAuditLog(`Checkout curso ${courseId} por ${userId}`);
-        cache.set(`last_checkout_${userId}`, course.title);
+        await enrollmentModel.addAuditLog(`Checkout curso ${input.courseId} por ${buyerId}`);
+        return { userId: buyerId, enrollmentId: newEnrollmentId };
+      });
 
-        await database.exec("COMMIT");
-        return { msg: "Sucesso", enrollment_id: enrollmentId };
-      } catch (error) {
-        await database.exec("ROLLBACK");
-        if (error && error.message && error.message.includes("SQLITE_CONSTRAINT")) {
-          throw new AppError("Email ja cadastrado ou dados invalidos", 400);
-        }
-        throw error;
-      }
+      cache.set(`last_checkout_${userId}`, course.title);
+      return { enrollment_id: enrollmentId };
     },
   };
 }

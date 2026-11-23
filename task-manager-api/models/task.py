@@ -1,6 +1,12 @@
-from datetime import datetime
-
 from database import db
+from utils.helpers import (
+    DEFAULT_PRIORITY,
+    DEFAULT_STATUS,
+    OVERDUE_EXCLUDED_STATUSES,
+    isoformat,
+    utcnow,
+)
+
 
 class Task(db.Model):
     __tablename__ = 'tasks'
@@ -8,54 +14,46 @@ class Task(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     title = db.Column(db.String(200), nullable=False)
     description = db.Column(db.Text, nullable=True)
-    status = db.Column(db.String(50), default='pending')
-    priority = db.Column(db.Integer, default=3)
+    status = db.Column(db.String(50), default=DEFAULT_STATUS)
+    priority = db.Column(db.Integer, default=DEFAULT_PRIORITY)
     user_id = db.Column(db.Integer, db.ForeignKey('users.id'), nullable=True)
     category_id = db.Column(db.Integer, db.ForeignKey('categories.id'), nullable=True)
-    created_at = db.Column(db.DateTime, default=datetime.utcnow)
-    updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    created_at = db.Column(db.DateTime, default=utcnow)
+    updated_at = db.Column(db.DateTime, default=utcnow, onupdate=utcnow)
     due_date = db.Column(db.DateTime, nullable=True)
     tags = db.Column(db.String(500), nullable=True)
 
     user = db.relationship('User', backref=db.backref('tasks', lazy='selectin'))
     category = db.relationship('Category', backref=db.backref('tasks', lazy='selectin'))
 
+    @staticmethod
+    def overdue_clause(now=None):
+        """Mesma regra de `is_overdue`, como filtro SQL (fonte unica da regra)."""
+        return db.and_(
+            Task.due_date.isnot(None),
+            Task.due_date < (now or utcnow()),
+            Task.status.notin_(OVERDUE_EXCLUDED_STATUSES),
+        )
+
+    def is_overdue(self, now=None):
+        return bool(
+            self.due_date
+            and self.due_date < (now or utcnow())
+            and self.status not in OVERDUE_EXCLUDED_STATUSES
+        )
+
     def to_dict(self):
-        data = {}
-        data['id'] = self.id
-        data['title'] = self.title
-        data['description'] = self.description
-        data['status'] = self.status
-        data['priority'] = self.priority
-        data['user_id'] = self.user_id
-        data['category_id'] = self.category_id
-        data['created_at'] = str(self.created_at)
-        data['updated_at'] = str(self.updated_at)
-        data['due_date'] = str(self.due_date) if self.due_date else None
-        data['tags'] = self.tags.split(',') if self.tags else []
-        data['overdue'] = self.is_overdue()
-        return data
-
-    def validate_status(self, new_status):
-        valid = ['pending', 'in_progress', 'done', 'cancelled']
-        if new_status in valid:
-            return True
-        else:
-            return False
-
-    def validate_priority(self, p):
-        if p >= 1 and p <= 5:
-            return True
-        return False
-
-    def is_overdue(self):
-        if self.due_date:
-            if self.due_date < datetime.utcnow():
-                if self.status != 'done' and self.status != 'cancelled':
-                    return True
-                else:
-                    return False
-            else:
-                return False
-        else:
-            return False
+        return {
+            'id': self.id,
+            'title': self.title,
+            'description': self.description,
+            'status': self.status,
+            'priority': self.priority,
+            'user_id': self.user_id,
+            'category_id': self.category_id,
+            'created_at': isoformat(self.created_at),
+            'updated_at': isoformat(self.updated_at),
+            'due_date': isoformat(self.due_date),
+            'tags': self.tags.split(',') if self.tags else [],
+            'overdue': self.is_overdue(),
+        }

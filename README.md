@@ -500,6 +500,38 @@ Critério atendido em todos os projetos:
 - Outro desafio foi garantir a pausa obrigatória antes da refatoração. Resolvi isso deixando a pergunta de confirmação explicitamente escrita no `SKILL.md` e no template de auditoria.
 - Houve também um ajuste na apresentação da `Fase 2`: a saída inicial não trazia o prefixo `PHASE 2`. Corrigi o template da auditoria para imprimir esse cabeçalho de forma padronizada.
 - Durante a execução real no `code-smells-project`, a criação automática dos arquivos da refatoração falhou na primeira tentativa. Corrigi a abordagem, criei a estrutura `src/` manualmente e validei o resultado com diagnósticos e smoke tests HTTP.
+- **Correção pós-revisão (controle de acesso parcial):** na primeira execução, o finding HIGH "Rotas sensíveis sem controle de acesso" do `audit-project-1.md` foi corrigido só nos dois endpoints `/admin/*`, com um `X-Admin-Token` estático. `GET /usuarios`, `GET /pedidos`, `PUT /pedidos/<id>/status` e `GET /relatorios/vendas` continuavam respondendo `200` sem credencial. A causa estava na skill: o playbook não tinha um padrão de autenticação e o catálogo não tratava proteção parcial como sinal do anti-pattern. Para resolver isso:
+  - acrescentei ao `refactoring-playbook.md` o **padrão 13 — Middleware de autenticação e autorização centralizado (deny-by-default)**. Ele tem três passos: matriz rota → política montada a partir da auditoria, enforcement único em `before_request`/`app.use` e validação 401/403/2xx por rota protegida. Também traz um anti-exemplo explícito ("proteger só `/admin/*` não resolve o finding");
+  - o `anti-pattern-catalog.md` passou a listar a proteção parcial e o login sem credencial como sinais de detecção;
+  - o `SKILL.md` e o `validation-checklist.md` passaram a exigir que todas as rotas citadas no finding sejam cobertas e comprovadas;
+  - restaurei o código legado do `code-smells-project` a partir do commit inicial e rodei a skill de novo, nas três fases. A Fase 2 agora lista cada rota exposta no finding HIGH, e a Fase 3 aplicou o padrão 13 em todas elas. Os resultados estão nas seções abaixo.
+- **Cobertura arquitetural e consistência entre os 3 relatórios (mesma iteração):** ao revisar a reexecução, encontrei três problemas na skill. Os relatórios quase não tinham findings de arquitetura MVC (God Class, regra de negócio e SQL na camada HTTP), embora o enunciado defina severidade a partir de MVC/SOLID. As severidades divergiam do catálogo. E os relatórios 2 e 3 não seguiam o template (faltavam os separadores e a pergunta de confirmação). Para corrigir:
+  - o `SKILL.md` passou a exigir, na Fase 2, que os itens 1, 2, 3 e 9 do catálogo (God Class, Business Logic in Routes, Data Access from HTTP Layer, Global Mutable State) sejam sempre avaliados, que a severidade padrão do catálogo seja usada (ou a divergência justificada no `Impact`) e que findings de autenticação listem cada rota afetada;
+  - o catálogo ganhou o item 16, **Magic Numbers / Hardcoded Business Rules** (LOW), que o enunciado cita como exemplo de LOW;
+  - reexecutei as Fases 1 e 2 dos três projetos sobre o código legado do commit inicial (`git archive 6d1ce62`, sem tocar no working tree) e regerei os três relatórios no template;
+  - cruzei cada finding novo com o código já refatorado. O que não estava resolvido entrou numa Fase 3 incremental, descrita a seguir. Nos projetos 2 e 3, a estrutura MVC da primeira execução foi mantida e só os pontos pendentes foram corrigidos;
+  - **Projeto 2:**
+    - autenticação passou para um middleware declarado por rota, com 401 para credencial ausente ou inválida;
+    - checkout com email já cadastrado passou a exigir a senha da conta, e acabou a senha padrão;
+    - transações foram serializadas: antes, 4 de 5 checkouts simultâneos falhavam com `SQLITE_ERROR: cannot start a transaction within a transaction`;
+    - o controller não abre mais transação;
+    - o contrato ganhou nomes descritivos (mantendo os aliases legados) e envelope `{ success, message, data }`;
+    - magic numbers viraram constantes e a configuração morta foi removida;
+  - **Projeto 3:**
+    - qualquer pessoa conseguia se cadastrar como `admin` via `POST /users` (CRITICAL); isso foi fechado;
+    - usuário comum não altera nem remove task de outro usuário;
+    - CORS ficou configurável e fechado por padrão;
+    - hashes MD5 legados são migrados no login;
+    - senha mínima subiu para 8 caracteres;
+    - o estado global do serviço de notificação foi removido;
+    - entradas inválidas respondem 400 em vez de 500;
+    - `datetime.utcnow()` foi substituído (deprecated desde o Python 3.12) e `Model.query` (API legada) virou `db.select`;
+    - a regra de atraso ficou com uma única fonte;
+    - categorias ganharam módulo próprio;
+    - entrou paginação opcional;
+    - datas passaram a sair em ISO 8601;
+    - dependências mortas foram removidas e o `flask-cors` subiu de 4.0.0 para 6.0.1 (vulnerabilidades conhecidas);
+    - 404/405 deixaram de virar 500.
 
 ## C) Resultados
 
@@ -507,9 +539,9 @@ Critério atendido em todos os projetos:
 
 | Projeto | Status | CRITICAL | HIGH | MEDIUM | LOW | Total |
 |---|---|---:|---:|---:|---:|---:|
-| `code-smells-project` | Executado e refatorado | 4 | 2 | 2 | 2 | 10 |
-| `ecommerce-api-legacy` | Executado e refatorado | 2 | 1 | 2 | 2 | 7 |
-| `task-manager-api` | Executado e refatorado | 1 | 2 | 2 | 2 | 7 |
+| `code-smells-project` | Executado e refatorado (reexecutado após revisão) | 6 | 3 | 4 | 3 | 16 |
+| `ecommerce-api-legacy` | Executado e refatorado (auditoria reexecutada + Fase 3 incremental) | 4 | 4 | 5 | 5 | 18 |
+| `task-manager-api` | Executado e refatorado (auditoria reexecutada + Fase 3 incremental) | 4 | 3 | 7 | 4 | 18 |
 
 > Observação: os relatórios persistidos da Fase 2 foram gerados em `reports/audit-project-1.md`, `reports/audit-project-2.md` e `reports/audit-project-3.md`.
 
@@ -532,8 +564,9 @@ code-smells-project/
 
 ```text
 code-smells-project/
-├── app.py
+├── app.py                      # entry point
 ├── src/
+│   ├── app.py                  # composition root (create_app)
 │   ├── config/settings.py
 │   ├── controllers/
 │   │   ├── admin_controller.py
@@ -541,16 +574,32 @@ code-smells-project/
 │   │   ├── product_controller.py
 │   │   ├── system_controller.py
 │   │   └── user_controller.py
-│   ├── middlewares/error_handler.py
+│   ├── middlewares/
+│   │   ├── auth.py             # token assinado + before_request deny-by-default
+│   │   └── error_handler.py
 │   ├── models/
 │   │   ├── database.py
 │   │   ├── order_model.py
 │   │   ├── product_model.py
 │   │   └── user_model.py
-│   ├── routes/api_routes.py
-│   └── app.py
+│   ├── routes/                 # um blueprint por domínio, política @access em cada rota
+│   │   ├── admin_routes.py
+│   │   ├── order_routes.py
+│   │   ├── product_routes.py
+│   │   ├── system_routes.py
+│   │   └── user_routes.py
+│   └── services/notification_service.py
 └── requirements.txt
 ```
+
+Matriz de acesso aplicada (padrão 13 do playbook). O boot falha se alguma rota registrada não declarar política:
+
+| Rota | Política |
+|---|---|
+| `GET /`, `GET /health`, `GET /produtos`, `GET /produtos/busca`, `GET /produtos/<id>`, `POST /usuarios`, `POST /login` | pública |
+| `POST /pedidos` | autenticado (dono vem do token; cliente não cria pedido para outro usuário) |
+| `GET /usuarios/<id>`, `GET /pedidos/usuario/<id>` | dono ou admin |
+| `GET /usuarios`, `GET /pedidos`, `PUT /pedidos/<id>/status`, `GET /relatorios/vendas`, `POST/PUT/DELETE /produtos`, `POST /admin/*` | admin |
 
 **Projeto 2 — `ecommerce-api-legacy`**
 
@@ -571,22 +620,31 @@ ecommerce-api-legacy/
 ```text
 ecommerce-api-legacy/
 ├── src/
-│   ├── config/settings.js
+│   ├── config/
+│   │   ├── constants.js            # PAYMENT_STATUS, APPROVED_CARD_PREFIX, MIN_PASSWORD_LENGTH
+│   │   └── settings.js
 │   ├── controllers/apiController.js
 │   ├── lib/
-│   │   ├── database.js
-│   │   └── errors.js
+│   │   ├── database.js             # wrapper Promise + withTransaction serializado
+│   │   ├── errors.js
+│   │   └── password.js             # scrypt com salt + verificação timing-safe
+│   ├── middlewares/auth.js         # política por rota, deny-by-default no boot
 │   ├── models/
 │   │   ├── courseModel.js
 │   │   ├── enrollmentModel.js
 │   │   └── userModel.js
 │   ├── routes/apiRoutes.js
-│   ├── services/checkoutService.js
-│   ├── app.js
-│   └── server.js
+│   ├── services/
+│   │   ├── checkoutService.js
+│   │   └── userService.js
+│   ├── app.js                      # composition root
+│   └── server.js                   # entry point
+├── scripts/smoke-test.js
 ├── api.http
 └── package.json
 ```
+
+Matriz de acesso: `GET /`, `GET /health` e `POST /api/checkout` são públicas. No checkout, se o email já pertence a uma conta, a senha dela é exigida (`401` se não conferir). `GET /api/admin/financial-report` e `DELETE /api/users/:id` exigem `Authorization: Bearer <ADMIN_TOKEN>` (`401` sem credencial ou com credencial inválida; `403` se o ambiente não configurou `ADMIN_TOKEN`). Esta API não tem login de usuário final, então não há outro papel além do admin.
 
 **Projeto 3 — `task-manager-api`**
 
@@ -617,6 +675,8 @@ task-manager-api/
 │   └── settings.py
 ├── controllers/
 │   ├── __init__.py
+│   ├── category_controller.py
+│   ├── pagination.py
 │   ├── report_controller.py
 │   ├── system_controller.py
 │   ├── task_controller.py
@@ -632,9 +692,12 @@ task-manager-api/
 │   └── user.py
 ├── routes/
 │   ├── __init__.py
+│   ├── category_routes.py
 │   ├── report_routes.py
+│   ├── system_routes.py
 │   ├── task_routes.py
 │   └── user_routes.py
+├── scripts/smoke_test.py
 ├── services/
 │   ├── __init__.py
 │   └── notification_service.py
@@ -676,6 +739,12 @@ task-manager-api/
 - [x] Endpoints originais respondem corretamente
 ```
 
+Notas do Projeto 1:
+
+- Todos os endpoints originais continuam existindo e respondem com o status original quando chamados com o papel adequado. As rotas que o finding de controle de acesso aponta passaram a exigir `Authorization: Bearer <token>` e respondem `401` sem credencial e `403` com papel insuficiente. Essa mudança de contrato foi intencional e é a correção pedida na revisão.
+- O login passou a devolver `token`, `/health` deixou de expor contagens e segredos, e `DELETE /produtos/<id>` responde `409` quando há pedidos vinculados, por causa das foreign keys novas.
+- Os 16 findings do `audit-project-1.md` foram tratados na Fase 3 (veja a tabela de rastreabilidade na seção de logs).
+
 **Projeto 2 — `ecommerce-api-legacy`**
 
 ```markdown
@@ -706,6 +775,12 @@ task-manager-api/
 - [x] Aplicação inicia sem erros
 - [x] Endpoints originais respondem corretamente
 ```
+
+Notas do Projeto 2:
+
+- Todos os endpoints originais respondem. As rotas admin passaram a exigir `Authorization: Bearer <ADMIN_TOKEN>`; o header legado `X-Admin-Token` continua aceito.
+- O checkout mantém os nomes de campo legados como alias. Agora ele exige `password` (antes opcional, com senha padrão) e, para email já cadastrado, a senha da conta.
+- As respostas passaram a usar o envelope `{ success, message, data }`. Isso muda o contrato de sucesso do checkout e do relatório, mas os status HTTP foram mantidos.
 
 **Projeto 3 — `task-manager-api`**
 
@@ -738,101 +813,283 @@ task-manager-api/
 - [x] Endpoints originais respondem corretamente
 ```
 
+Notas do Projeto 3:
+
+- Todos os endpoints originais respondem com o status original para o papel adequado.
+- Mudanças intencionais:
+  - cadastro anônimo com `role` privilegiado responde `403`;
+  - usuário comum recebe `403` ao alterar ou remover task de outro usuário;
+  - a senha mínima agora tem 8 caracteres, e as senhas do seed mudaram;
+  - datas saem em ISO 8601.
+- Paginação é opcional (`?page=`), então listagens sem o parâmetro continuam devolvendo a lista completa.
+
 ### Logs da aplicação rodando após refatoração
 
 Os três projetos refatorados foram executados com banco novo, e **todas as rotas da versão original** foram chamadas, além de casos de segurança que a refatoração deveria bloquear. Nenhum dos logs teve traceback.
 
-**Projeto 1 — `code-smells-project` (Flask): 24/24 verificações OK**
+**Projeto 1 — `code-smells-project` (Flask): 71/71 verificações OK** (reexecução após a revisão; script versionado em `code-smells-project/scripts/smoke_test.py`)
+
+Cada rota protegida pela matriz de acesso foi chamada quatro vezes: sem token (`401`), com token forjado (`401`), com papel insuficiente (`403`) e com o papel correto (status original).
 
 ```text
 ==================================================
 SERVIDOR INICIADO
 Rodando em http://127.0.0.1:5101
 ==================================================
-OK  GET    /                                      -> 200
-OK  GET    /health                                -> 200
-OK  GET    /produtos                              -> 200
-OK  GET    /produtos/busca?q=a                    -> 200
-OK  GET    /produtos/1                            -> 200
-OK  POST   /produtos                              -> 201
-OK  PUT    /produtos/11                           -> 200
-OK  GET    /usuarios                              -> 200
-OK  GET    /usuarios/1                            -> 200
-OK  POST   /usuarios                              -> 201
-OK  POST   /login                                 -> 200
-OK  POST   /pedidos                               -> 201
-OK  GET    /pedidos                               -> 200
-OK  GET    /pedidos/usuario/1                     -> 200
-OK  PUT    /pedidos/1/status                      -> 200
-OK  GET    /relatorios/vendas                     -> 200
-OK  DELETE /produtos/11                           -> 200
--- segurança
-OK  POST   /admin/query                           -> 403  sem token deve negar
-OK  POST   /admin/reset-db                        -> 403  sem token deve negar
-OK  POST   /admin/query                           -> 200  com token
-OK  POST   /admin/query                           -> 400  só SELECT
-OK  GET    /produtos/busca?q=' OR 1=1--           -> 200  injeção na busca: 0 resultados
-OK  POST   /login                                 -> 401  injeção no login
-OK  GET    /usuarios/1                            -> 200  senha não exposta
+-- rotas publicas
+OK  GET    /                                      -> 200  
+OK  GET    /health                                -> 200  
+OK  /health sem secret_key/db_path
+OK  GET    /produtos                              -> 200  
+OK  GET    /produtos/busca?q=Mouse                -> 200  
+OK  GET    /produtos/1                            -> 200  
+OK  POST   /usuarios                              -> 201  cadastro publico (tipo=admin no corpo e ignorado)
+-- login
+OK  POST   /login                                 -> 200  admin do seed
+OK  POST   /login                                 -> 200  cliente joao (id 2)
+OK  POST   /login                                 -> 200  novo cadastro
+OK  novo cadastro vira cliente
+OK  POST   /login                                 -> 401  senha errada
+OK  POST   /login                                 -> 401  injecao no login
+-- pedidos (identidade vem do token)
+OK  POST   /pedidos                               -> 401  sem token
+OK  POST   /pedidos                               -> 201  joao cria pedido p/ si
+OK  POST   /pedidos                               -> 403  joao tenta pedido em nome de maria
+OK  POST   /pedidos                               -> 201  admin cria pedido p/ maria
+OK  POST   /pedidos                               -> 400  quantidade negativa
+-- matriz de acesso: 401 sem token / 401 forjado / 403 cliente / 2xx admin
+OK  GET    /usuarios                              -> 401  sem token
+OK  GET    /usuarios                              -> 401  token forjado
+OK  GET    /usuarios                              -> 403  papel insuficiente
+OK  GET    /usuarios                              -> 200  papel correto
+OK  GET    /usuarios/1                            -> 401  sem token
+OK  GET    /usuarios/1                            -> 401  token forjado
+OK  GET    /usuarios/1                            -> 403  papel insuficiente
+OK  GET    /usuarios/1                            -> 200  papel correto
+OK  GET    /pedidos                               -> 401  sem token
+OK  GET    /pedidos                               -> 401  token forjado
+OK  GET    /pedidos                               -> 403  papel insuficiente
+OK  GET    /pedidos                               -> 200  papel correto
+OK  GET    /pedidos/usuario/3                     -> 401  sem token
+OK  GET    /pedidos/usuario/3                     -> 401  token forjado
+OK  GET    /pedidos/usuario/3                     -> 403  papel insuficiente
+OK  GET    /pedidos/usuario/3                     -> 200  papel correto
+OK  PUT    /pedidos/1/status                      -> 401  sem token
+OK  PUT    /pedidos/1/status                      -> 401  token forjado
+OK  PUT    /pedidos/1/status                      -> 403  papel insuficiente
+OK  PUT    /pedidos/1/status                      -> 200  papel correto
+OK  GET    /relatorios/vendas                     -> 401  sem token
+OK  GET    /relatorios/vendas                     -> 401  token forjado
+OK  GET    /relatorios/vendas                     -> 403  papel insuficiente
+OK  GET    /relatorios/vendas                     -> 200  papel correto
+OK  POST   /produtos                              -> 401  sem token
+OK  POST   /produtos                              -> 401  token forjado
+OK  POST   /produtos                              -> 403  papel insuficiente
+OK  POST   /produtos                              -> 201  papel correto
+OK  PUT    /produtos/11                           -> 401  sem token
+OK  PUT    /produtos/11                           -> 401  token forjado
+OK  PUT    /produtos/11                           -> 403  papel insuficiente
+OK  PUT    /produtos/11                           -> 200  papel correto
+OK  POST   /admin/query                           -> 401  sem token
+OK  POST   /admin/query                           -> 401  token forjado
+OK  POST   /admin/query                           -> 403  papel insuficiente
+OK  POST   /admin/query                           -> 200  papel correto
+-- owner_or_admin
+OK  GET    /usuarios/2                            -> 200  joao le a si mesmo
+OK  senha nao exposta
+OK  GET    /pedidos/usuario/2                     -> 200  joao le os proprios pedidos
+OK  GET    /usuarios/4                            -> 200  admin le qualquer usuario
+-- relatorio
+OK  GET    /relatorios/vendas                     -> 200  
+OK  relatorio conta pedidos por status
+-- admin destrutivo e restricoes
+OK  POST   /admin/query                           -> 400  so SELECT
+OK  POST   /admin/query                           -> 400  multi-statement bloqueado
+OK  GET    /produtos/busca?q=%27%20OR%201%3D1--   -> 200  injecao na busca
+OK  injecao na busca retorna 0 resultados
+OK  DELETE /produtos/11                           -> 401  sem token
+OK  DELETE /produtos/11                           -> 403  cliente
+OK  DELETE /produtos/11                           -> 200  admin
+OK  POST   /admin/reset-db                        -> 401  sem token
+OK  POST   /admin/reset-db                        -> 403  cliente
+OK  POST   /admin/reset-db                        -> 200  admin
+OK  GET    /nao-existe                            -> 404  404 continua 404
 
-24/24 verificações OK
+71/71 verificacoes OK
 ```
 
-**Projeto 2 — `ecommerce-api-legacy` (Express): 9/9 verificações OK**
+Rastreabilidade dos findings do `audit-project-1.md` para a Fase 3:
+
+| Finding | Severidade | Onde foi resolvido |
+|---|---|---|
+| Execução arbitrária de SQL sem autenticação | CRITICAL | `routes/admin_routes.py` (`@access(ADMIN)`), `controllers/admin_controller.py` (só SELECT), `models/database.py` (`PRAGMA query_only`) |
+| Reset destrutivo exposto | CRITICAL | `routes/admin_routes.py` (`@access(ADMIN)`) |
+| SQL injection | CRITICAL | `models/*.py` com parâmetros `?` em todas as queries |
+| Senhas em texto puro e expostas | CRITICAL | `models/database.py` (hash `werkzeug` + migração), `models/user_model.py` (serializer sem `senha`) |
+| Segredos hardcoded, debug, `/health` vazando | CRITICAL | `config/settings.py` (env), `controllers/system_controller.py` (`/health` mínimo) |
+| God Module | CRITICAL | camadas `models/`, `controllers/`, `routes/`, `middlewares/` e `services/`, separadas por domínio |
+| Rotas sensíveis sem controle de acesso | HIGH | `middlewares/auth.py` (padrão 13) + `@access` em todas as 19 rotas; o boot falha se faltar política |
+| Camada HTTP acessando banco / regra de negócio | HIGH | rotas só fazem binding; SQL em `models/`; notificações em `services/notification_service.py` |
+| Conexão SQLite global | HIGH | `models/database.py` (conexão por requisição em `flask.g` + `teardown_appcontext`) |
+| Integridade referencial fraca | MEDIUM | FKs no schema; `order_controller.py` valida usuário, itens e quantidade |
+| N+1 na listagem de pedidos | MEDIUM | `order_model.list_orders()` com `LEFT JOIN` único |
+| Tratamento de erro genérico | MEDIUM | `middlewares/error_handler.py` (exceções de domínio + handler central) |
+| Validações duplicadas | MEDIUM | `product_controller._validate_product_payload()` reutilizada no create e no update |
+| Magic numbers | LOW | `order_model.py` (`SALES_DISCOUNT_TIERS`, `VALID_STATUSES`, `STATUS_*`), `product_controller.VALID_CATEGORIES` |
+| Logging com `print()` | LOW | `current_app.logger` sem dados pessoais; notificações isoladas |
+| Contrato inconsistente | LOW | todo erro sai como `{"erro": ..., "sucesso": false}` pelo error handler |
+
+Verificações extras via `app.test_client()`: o boot recusa uma rota registrada sem política (`RuntimeError: Rotas sem politica de acesso: /vazada`), um token expirado recebe `401 Token expirado` e o preflight `OPTIONS` de CORS responde `200` sem token.
+
+**Projeto 2 — `ecommerce-api-legacy` (Express): 28/28 verificações OK** (após a Fase 3 incremental; script versionado em `ecommerce-api-legacy/scripts/smoke-test.js`)
 
 ```text
 Frankenstein LMS rodando na porta 3101...
-OK  GET    /                                      -> 200
-OK  GET    /health                                -> 200
-OK  POST   /api/checkout                          -> 200  sucesso (corpo do api.http)
-    {"msg": "Sucesso", "enrollment_id": 2}
-OK  POST   /api/checkout                          -> 400  senha fraca recusada pela nova validação
-OK  POST   /api/checkout                          -> 400  payload incompleto
-OK  GET    /api/admin/financial-report            -> 403  sem token deve negar
-OK  GET    /api/admin/financial-report            -> 200  com token
-OK  DELETE /api/users/1                           -> 403  sem token deve negar
-OK  DELETE /api/users/1                           -> 200  com token
+-- rotas publicas
+OK  GET    /                                -> 200  
+OK  GET    /health                          -> 200  
+-- checkout
+OK  POST   /api/checkout                    -> 200  sucesso (nomes descritivos)
+OK  envelope { success, message, data }
+OK  POST   /api/checkout                    -> 200  sucesso (aliases legados usr/eml/pwd/c_id/card)
+OK  POST   /api/checkout                    -> 200  conta existente + senha correta
+OK  POST   /api/checkout                    -> 401  conta existente + senha errada
+OK  POST   /api/checkout                    -> 400  conta existente sem senha
+OK  POST   /api/checkout                    -> 401  conta do seed (sem senha utilizavel)
+OK  POST   /api/checkout                    -> 400  senha curta
+OK  POST   /api/checkout                    -> 400  email invalido
+OK  POST   /api/checkout                    -> 400  pagamento recusado
+OK  POST   /api/checkout                    -> 404  curso inexistente
+OK  POST   /api/checkout                    -> 400  payload vazio
+-- checkouts concorrentes (transacoes serializadas)
+OK  5 checkouts simultaneos -> 200,200,200,200,200
+-- matriz de acesso (admin)
+OK  GET    /api/admin/financial-report      -> 401  sem credencial
+OK  GET    /api/admin/financial-report      -> 401  credencial invalida
+OK  DELETE /api/users/2                     -> 401  sem credencial
+OK  DELETE /api/users/2                     -> 401  credencial invalida
+OK  GET    /api/admin/financial-report      -> 200  admin (Bearer)
+OK  relatorio: Docker com 6 alunos pagos
+OK  GET    /api/admin/financial-report      -> 200  admin (X-Admin-Token legado)
+-- exclusao de usuario
+OK  DELETE /api/users/abc                   -> 400  id invalido
+OK  DELETE /api/users/999                   -> 404  inexistente
+OK  DELETE /api/users/2                     -> 200  admin remove usuario e dependencias
+OK  GET    /api/admin/financial-report      -> 200  relatorio apos exclusao
+OK  matricula do usuario removido saiu do relatorio (sem orfaos)
+OK  GET    /nao-existe                      -> 404  rota inexistente
 
-9/9 verificações OK
+28/28 verificacoes OK
 ```
 
-A regra de recusa de cartão foi mantida. Com senha válida e cartão iniciado em 5, a resposta é `{"success":false,"message":"Pagamento recusado"}` com HTTP 400. O número do cartão não aparece mais no log do servidor.
+Verificações extras: o boot recusa uma rota registrada sem política (`Rotas sem politica de acesso: GET /vazada`), e, sem `ADMIN_TOKEN` configurado, as rotas admin respondem `403 Acesso administrativo desabilitado neste ambiente`.
 
-**Projeto 3 — `task-manager-api` (Flask + SQLAlchemy): 28/28 verificações OK**
+| Finding do `audit-project-2.md` | Severidade | Onde foi resolvido |
+|---|---|---|
+| God Class `AppManager` | CRITICAL | camadas `config/`, `lib/`, `models/`, `services/`, `controllers/`, `routes/`, `middlewares/` |
+| Rotas admin/destrutivas/compra sem autenticação | CRITICAL | `middlewares/auth.js` + política em cada rota; checkout de conta existente exige senha (`services/checkoutService.js`) |
+| Segredos hardcoded | CRITICAL | `config/settings.js` (env), sem defaults secretos |
+| Pseudo-hash de senha e senha padrão | CRITICAL | `lib/password.js` (scrypt + salt); senha obrigatória, sem default |
+| Log com cartão e chave | HIGH | removido; só o error handler loga erros 5xx, sem payload |
+| Regra de negócio nos handlers | HIGH | `services/checkoutService.js`, `services/userService.js` |
+| SQL nos handlers HTTP | HIGH | `models/*`; o controller não acessa mais o `database` |
+| Estado global mutável | HIGH | cache `Map` injetado no `createApp`; `totalRevenue` removido |
+| Checkout sem transação | MEDIUM | `database.withTransaction()` serializado (5 checkouts simultâneos OK) |
+| N+1 no relatório | MEDIUM | `enrollmentModel.buildFinancialReport()` com JOIN único |
+| Exclusão deixa órfãos | MEDIUM | FKs `ON DELETE CASCADE` + exclusão transacional + 404 |
+| Erros ignorados/mascarados | MEDIUM | Promises + `errorHandler` central |
+| Callback hell (deprecated) | MEDIUM | `DatabaseClient` com Promises + `async/await` |
+| Campos abreviados | LOW | `name/email/password/courseId/cardNumber` (aliases legados aceitos) |
+| Respostas heterogêneas | LOW | envelope `{ success, message, data }` em sucesso e erro |
+| Magic numbers | LOW | `config/constants.js` |
+| Código morto / utility dump | LOW | `utils.js` dissolvido; config sem uso removida |
+| `console.log` improvisado | LOW | só o log de boot e o de erro 5xx |
+
+**Projeto 3 — `task-manager-api` (Flask + SQLAlchemy): 50/50 verificações OK** (após a Fase 3 incremental; servidor rodando com `-W error::DeprecationWarning`; script versionado em `task-manager-api/scripts/smoke_test.py`)
 
 ```text
-OK  GET    /                                      -> 200
-OK  GET    /health                                -> 200
-OK  GET    /tasks                                 -> 401  sem token deve negar
-OK  POST   /login                                 -> 200  admin do seed (token emitido, hash não exposto)
-OK  POST   /login                                 -> 401  senha errada
-OK  GET    /tasks                                 -> 200
-OK  GET    /tasks/1                               -> 200
-OK  POST   /tasks                                 -> 201
-OK  PUT    /tasks/11                              -> 200
-OK  GET    /tasks/search?q=smoke                  -> 200
-OK  GET    /tasks/stats                           -> 200
-OK  DELETE /tasks/11                              -> 200
-OK  GET    /users                                 -> 200
-OK  GET    /users/1                               -> 200
-OK  POST   /users                                 -> 201
-OK  PUT    /users/4                               -> 200
-OK  GET    /users/1/tasks                         -> 200
-OK  DELETE /users/4                               -> 200
-OK  GET    /reports/summary                       -> 200
-OK  GET    /reports/user/1                        -> 200
-OK  GET    /categories                            -> 200
-OK  POST   /categories                            -> 201
-OK  PUT    /categories/5                          -> 200
-OK  DELETE /categories/5                          -> 200
--- papéis
-OK  POST   /login                                 -> 200  usuário comum
-OK  GET    /users                                 -> 403  usuário comum não lista usuários
-OK  GET    /reports/summary                       -> 403
-OK  GET    /tasks                                 -> 401  token forjado
+-- publicas e autenticacao
+OK  GET    /                                    -> 200  
+OK  GET    /health                              -> 200  
+OK  GET    /tasks                               -> 401  sem token
+OK  GET    /tasks                               -> 401  token forjado
+OK  POST   /login                               -> 401  senha errada
+OK  POST   /login                               -> 200  joao@email.com
+OK  POST   /login                               -> 200  maria@email.com
+OK  POST   /login                               -> 200  pedro@email.com
+-- tasks (admin)
+OK  GET    /tasks                               -> 200  
+OK  GET    /tasks?page=1&per_page=3             -> 200  paginacao
+OK  page=1&per_page=3 -> 3 itens, X-Total-Count=10
+OK  GET    /tasks?page=0                        -> 400  paginacao invalida
+OK  GET    /tasks/1                             -> 200  
+OK  POST   /tasks                               -> 201  
+OK  PUT    /tasks/11                            -> 200  
+OK  GET    /tasks/search?q=smoke                -> 200  
+OK  GET    /tasks/search?priority=abc           -> 400  filtro invalido nao vira 500
+OK  GET    /tasks/stats                         -> 200  
+OK  stats: 2 tasks atrasadas do seed
+OK  DELETE /tasks/11                            -> 200  
+-- ownership de tasks (usuario comum)
+OK  PUT    /tasks/2                             -> 200  maria altera a propria task
+OK  DELETE /tasks/1                             -> 403  maria nao remove task do joao
+OK  PUT    /tasks/1                             -> 403  maria nao altera task do joao
+OK  POST   /tasks                               -> 403  maria nao atribui task a outro
+OK  POST   /tasks                               -> 201  maria cria task para si
+-- usuarios
+OK  GET    /users                               -> 200  
+OK  GET    /users/1                             -> 200  
+OK  POST   /users                               -> 403  cadastro anonimo com role admin
+OK  POST   /users                               -> 201  cadastro anonimo (role user)
+OK  novo usuario e `user` e sem hash na resposta
+OK  POST   /users                               -> 400  senha curta
+OK  POST   /users                               -> 201  admin cria manager
+OK  PUT    /users/4                             -> 200  
+OK  PUT    /users/4                             -> 400  email nao-string
+OK  GET    /users/1/tasks                       -> 200  
+OK  DELETE /users/4                             -> 200  
+-- relatorios e categorias
+OK  GET    /reports/summary                     -> 200  
+OK  GET    /reports/user/1                      -> 200  
+OK  GET    /categories                          -> 200  
+OK  POST   /categories                          -> 201  
+OK  PUT    /categories/5                        -> 200  
+OK  PUT    /categories/5                        -> 400  cor invalida
+OK  DELETE /categories/5                        -> 200  
+-- papeis
+OK  GET    /users                               -> 403  usuario comum nao lista usuarios
+OK  GET    /users/1                             -> 403  usuario comum nao le outro usuario
+OK  GET    /users/2                             -> 200  usuario comum le a si mesmo
+OK  GET    /reports/summary                     -> 403  
+OK  GET    /categories                          -> 403  
+OK  DELETE /users/3                             -> 403  manager nao remove usuario
+OK  GET    /nao-existe                          -> 404  404 continua 404
 
-28/28 verificações OK
+50/50 verificacoes OK
 ```
+
+Verificações extras via `app.test_client()`: o boot recusa uma rota sem política (`Rotas sem politica de acesso: /vazada`), um hash MD5 legado é aceito no login e migrado para `scrypt`, e um token expirado recebe `401 Token expirado`.
+
+| Finding do `audit-project-3.md` | Severidade | Onde foi resolvido |
+|---|---|---|
+| Rotas sem autenticação / token falso | CRITICAL | token assinado (`middlewares/auth.py`), `@public`/`@require_auth` em todas as rotas e verificação no boot; cadastro anônimo não cria `admin`/`manager`; usuário comum só altera as próprias tasks |
+| MD5 sem salt e hash exposto | CRITICAL | `werkzeug` (scrypt), migração de MD5 no login, `to_dict` sem senha, mínimo de 8 caracteres |
+| Segredos hardcoded | CRITICAL | `config/settings.py` (env) |
+| Debug em `0.0.0.0` e CORS irrestrito | CRITICAL | debug off e `127.0.0.1` por padrão; `CORS_ORIGINS` explícito (vazio por padrão) |
+| Regra de negócio nas rotas | HIGH | rotas finas; lógica em `controllers/` |
+| Acesso a dados na camada HTTP | HIGH | nenhuma rota acessa `db`; queries em controllers via `db.select` |
+| Módulos de rota com múltiplos domínios | HIGH | `category_routes.py`/`category_controller.py` separados de relatórios; `system_routes.py` |
+| N+1 e sem paginação | MEDIUM | `joinedload`/`selectin` + `?page=&per_page=` com `X-Total-Count` |
+| Estado mutável no serviço de notificação | MEDIUM | serviço sem estado (`services/notification_service.py`) |
+| Schema criado no import | MEDIUM | `init_db()` explícito, chamado pelo `seed.py` |
+| Validação/regra de overdue duplicada | MEDIUM | `Task.is_overdue()` + `Task.overdue_clause()` com `OVERDUE_EXCLUDED_STATUSES` |
+| `except` genérico | MEDIUM | `middlewares/error_handler.py` (inclui `HTTPException`) |
+| Entrada não validada → 500 | MEDIUM | `parse_int`/validações de tipo → 400 |
+| APIs deprecated (`query.get`, `utcnow`, `Model.query`, `flask-cors` 4.0.0) | MEDIUM | `db.session.get`, `utils.helpers.utcnow()`, `db.select`, `flask-cors==6.0.1` |
+| `print` como log | LOW | `current_app.logger` |
+| Código morto e dependências sem uso | LOW | removidos `is_admin`, `validate_*`, `format_date`, `get_notifications`, `marshmallow`, `requests`, `python-dotenv` |
+| Magic numbers | LOW | constantes em `utils/helpers.py` (`PRIORITY_LABELS`, `HIGH_PRIORITY_MAX`, `RECENT_ACTIVITY_DAYS`...) |
+| Contrato inconsistente | LOW | datas em ISO 8601 e erros padronizados `{error, success:false}`. Respostas de sucesso mantêm o formato original (lista/objeto) por compatibilidade com clientes existentes |
 
 ### Observações sobre o comportamento da skill em stacks diferentes
 
@@ -840,12 +1097,14 @@ OK  GET    /tasks                                 -> 401  token forjado
 - Em `ecommerce-api-legacy` a transformação principal foi quebrar a `AppManager` em camadas explícitas, extraindo configuração, acesso a dados, regras de checkout e rotas sem perder o fluxo original do sistema.
 - Em `task-manager-api` a skill atuou mais como endurecimento arquitetural do que como reescrita total, adicionando autenticação real, `controllers`, `middlewares`, `config` e correções de segurança/performance sobre uma base já parcialmente organizada.
 - A principal diferença entre stacks apareceu no tipo de ajuste necessário: no Express o ganho maior veio da decomposição do monólito; no Flask parcialmente organizado, o ganho maior veio da consolidação de responsabilidades e da remoção de fragilidades de segurança.
+- O padrão 13 (autenticação centralizada) se adaptou a cada stack. No Flask monolítico virou `before_request` com política declarada por rota. No Flask parcialmente organizado, o decorator `require_auth` existente foi mantido, mas passou a marcar a política e o boot verifica todas as rotas. No Express virou middleware por rota com a mesma verificação no boot. Nos três casos, uma rota nova sem política impede a aplicação de subir.
+- A reexecução da Fase 2 com cobertura arquitetural obrigatória mostrou que uma refatoração estruturalmente correta ainda pode deixar falhas de comportamento. No Express, eram transações concorrentes na conexão única e checkout sem senha para conta existente. No `task-manager-api`, era autocadastro como admin. Por isso, os smoke tests versionados em cada projeto passaram a cobrir papéis, ownership e concorrência, e não apenas o status das rotas.
 
 ## D) Como Executar
 
 ### Pré-requisitos
 
-- Ferramenta escolhida instalada e configurada. Neste repositório, o desenvolvimento e a execução foram realizados com **OpenAI Codex**, mantendo a estrutura compatível com o formato de skills do **Claude Code** usado como referência no enunciado.
+- Ferramenta escolhida instalada e configurada. A primeira iteração da skill e a execução nos 3 projetos foram feitas com **OpenAI Codex**. A iteração pós-revisão (padrão 13 no playbook, cobertura arquitetural obrigatória na Fase 2, reexecução das auditorias e reexecução completa no Projeto 1) foi feita com **Claude Code**, usando a mesma pasta `.claude/skills/refactor-arch/`. As duas ferramentas são aceitas pelo enunciado.
 - A convenção de skills disponível no projeto: `.claude/skills/refactor-arch/`.
 - Dependências do projeto-alvo instaláveis via `pip` ou `npm`, conforme a stack.
 - Ambiente local com Python 3 para os projetos Flask e Node.js para o projeto Express.
@@ -880,23 +1139,22 @@ claude "/refactor-arch"
 ```bash
 cd code-smells-project
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
-export ADMIN_TOKEN="$(python3 -c 'import secrets; print(secrets.token_hex(16))')"   # libera /admin/*
-export SECRET_KEY="$(python3 -c 'import secrets; print(secrets.token_hex(32))')"
+export SECRET_KEY="$(python3 -c 'import secrets; print(secrets.token_hex(32))')"   # assina os tokens
 .venv/bin/python app.py
 ```
 
-Rotas administrativas exigem o header `X-Admin-Token: $ADMIN_TOKEN`. Variáveis opcionais: `FLASK_PORT`, `FLASK_HOST`, `DB_PATH` e `FLASK_DEBUG`.
+Faça login com `POST /login` (`{"email": "admin@loja.com", "senha": "admin123"}` para o admin do seed, ou `joao@email.com` / `123456` para um cliente) e envie o token em `Authorization: Bearer <token>`. Rotas de admin (`/usuarios`, `/pedidos`, `/relatorios/vendas`, escrita em `/produtos`, `/admin/*`) exigem papel `admin`. Já `/usuarios/<id>` e `/pedidos/usuario/<id>` aceitam o próprio usuário ou um admin. Sem `SECRET_KEY`, o processo gera uma chave aleatória e os tokens deixam de valer ao reiniciar. Variáveis opcionais: `FLASK_PORT`, `FLASK_HOST`, `DB_PATH`, `FLASK_DEBUG`, `TOKEN_MAX_AGE_SECONDS` e `CORS_ORIGINS`.
 
 **Projeto 2 — `ecommerce-api-legacy`** (porta 3000)
 
 ```bash
 cd ecommerce-api-legacy
 npm ci
-export ADMIN_TOKEN="<um-token-forte>"   # libera /api/admin/* e DELETE /api/users/:id
+export ADMIN_TOKEN="$(node -e 'console.log(require("crypto").randomBytes(24).toString("hex"))')"   # credencial do papel admin
 npm start
 ```
 
-Rotas administrativas exigem o header `X-Admin-Token`. Variáveis opcionais: `PORT`, `DB_PATH` (padrão: banco em memória), `PAYMENT_GATEWAY_PUBLIC_KEY` e `SMTP_USER`. As requisições de exemplo estão em `api.http`.
+Rotas administrativas exigem `Authorization: Bearer $ADMIN_TOKEN` (o header legado `X-Admin-Token` continua aceito). Sem credencial ou com credencial inválida a resposta é `401`; sem `ADMIN_TOKEN` configurado, as rotas admin ficam bloqueadas (`403`). O checkout aceita `name`, `email`, `password`, `courseId` e `cardNumber`, e os nomes legados `usr`, `eml`, `pwd`, `c_id` e `card` continuam funcionando. Variáveis opcionais: `PORT` e `DB_PATH` (padrão: banco em memória). As requisições de exemplo estão em `api.http`.
 
 **Projeto 3 — `task-manager-api`** (porta 5000)
 
@@ -908,7 +1166,13 @@ export SECRET_KEY="$(python3 -c 'import secrets; print(secrets.token_hex(32))')"
 .venv/bin/python app.py
 ```
 
-Faça login com `POST /login` (`{"email": "joao@email.com", "password": "1234"}`, admin do seed) e envie o token em `Authorization: Bearer <token>`. Sem `SECRET_KEY`, o processo gera uma chave aleatória e os tokens deixam de valer ao reiniciar. Variáveis opcionais: `DATABASE_URL`, `FLASK_PORT`, `TOKEN_MAX_AGE_SECONDS` e `SMTP_*`.
+Faça login com `POST /login` e envie o token em `Authorization: Bearer <token>`. Usuários do seed:
+
+- `joao@email.com` / `joao@1234` (admin);
+- `pedro@email.com` / `pedro@1234` (manager);
+- `maria@email.com` / `maria@1234` (user).
+
+O cadastro público (`POST /users`) cria sempre `user`; só um admin autenticado cria `manager` ou `admin`. Sem `SECRET_KEY`, o processo gera uma chave aleatória e os tokens deixam de valer ao reiniciar. Variáveis opcionais: `DATABASE_URL`, `FLASK_PORT`, `TOKEN_MAX_AGE_SECONDS`, `CORS_ORIGINS` (lista separada por vírgula) e `SMTP_*`.
 
 ### Como validar que a refatoração funcionou
 
@@ -916,6 +1180,10 @@ Faça login com `POST /login` (`{"email": "joao@email.com", "password": "1234"}`
 - Conferir que a Fase 2 produz relatório com severidade, arquivo e linhas exatas, e pausa antes de editar qualquer arquivo.
 - Após a Fase 3, verificar se a estrutura final segue MVC, com configuração, models, routes/views, controllers e tratamento de erro centralizado.
 - Subir a aplicação localmente e executar smoke tests nos endpoints principais, como `/`, `/health`, login e ao menos um endpoint de leitura/escrita de negócio.
+- Usar os smoke tests versionados, sempre com a aplicação rodando em banco novo:
+  - Projeto 1: `python code-smells-project/scripts/smoke_test.py http://127.0.0.1:5000`;
+  - Projeto 2: `ADMIN_TOKEN=<o mesmo do servidor> node ecommerce-api-legacy/scripts/smoke-test.js http://127.0.0.1:3000`;
+  - Projeto 3: rodar `python seed.py` e depois `python task-manager-api/scripts/smoke_test.py http://127.0.0.1:5000`.
 - Preencher o checklist de validação do projeto e registrar logs ou screenshots da aplicação rodando.
 
 ## Referências
@@ -940,5 +1208,5 @@ Faça login com `POST /login` (`{"email": "joao@email.com", "password": "1234"}`
 
 ## Observação Final
 
-- Esta skill foi desenvolvida e executada com o **OpenAI Codex** ao longo deste trabalho.
+- A primeira versão desta skill foi desenvolvida e executada com o **OpenAI Codex**. A iteração pós-revisão foi executada com o **Claude Code**.
 - A estrutura também foi deixada preparada para execução no **Claude Code**, com a convenção `.claude/skills/refactor-arch/`, porque o enunciado e os exemplos de avaliação apresentados no desafio usam o Claude como referência.

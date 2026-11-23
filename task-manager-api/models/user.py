@@ -1,9 +1,11 @@
-from datetime import datetime
 import hashlib
+import hmac
 
 from werkzeug.security import check_password_hash, generate_password_hash
 
 from database import db
+from utils.helpers import ROLE_USER, isoformat, utcnow
+
 
 class User(db.Model):
     __tablename__ = 'users'
@@ -12,9 +14,9 @@ class User(db.Model):
     name = db.Column(db.String(100), nullable=False)
     email = db.Column(db.String(150), unique=True, nullable=False)
     password = db.Column(db.String(255), nullable=False)
-    role = db.Column(db.String(50), default='user')
+    role = db.Column(db.String(50), default=ROLE_USER)
     active = db.Column(db.Boolean, default=True)
-    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    created_at = db.Column(db.DateTime, default=utcnow)
 
     def to_dict(self):
         return {
@@ -23,19 +25,23 @@ class User(db.Model):
             'email': self.email,
             'role': self.role,
             'active': self.active,
-            'created_at': str(self.created_at)
+            'created_at': isoformat(self.created_at),
         }
 
     def set_password(self, pwd):
         self.password = generate_password_hash(pwd)
 
     def check_password(self, pwd):
-        if self.password.startswith('pbkdf2:') or self.password.startswith('scrypt:'):
-            return check_password_hash(self.password, pwd)
-        return self.password == hashlib.md5(pwd.encode()).hexdigest()
+        """Valida a senha; hashes MD5 do legado sao migrados no primeiro login valido.
 
-    def is_admin(self):
-        if self.role == 'admin':
+        Retorna True quando a senha confere. Se houve migracao, o chamador deve
+        fazer commit da sessao.
+        """
+        if self.password.startswith(('pbkdf2:', 'scrypt:')):
+            return check_password_hash(self.password, pwd)
+
+        legacy_md5 = hashlib.md5(pwd.encode()).hexdigest()
+        if hmac.compare_digest(self.password, legacy_md5):
+            self.set_password(pwd)
             return True
-        else:
-            return False
+        return False
