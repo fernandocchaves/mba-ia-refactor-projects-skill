@@ -43,7 +43,7 @@ function decidePayment(cardNumber) {
     : PAYMENT_STATUS.DENIED;
 }
 
-function createCheckoutService({ database, userModel, courseModel, enrollmentModel, cache }) {
+function createCheckoutService({ database, userModel, courseModel, enrollmentModel }) {
   async function resolveBuyer({ name, email, password }) {
     const existing = await userModel.findByEmail(email);
     if (!existing) {
@@ -70,7 +70,7 @@ function createCheckoutService({ database, userModel, courseModel, enrollmentMod
         throw new AppError("Pagamento recusado", 400);
       }
 
-      const { userId, enrollmentId } = await database.withTransaction(async () => {
+      const enrollmentId = await database.withTransaction(async () => {
         const buyerId = await resolveBuyer(input);
         const newEnrollmentId = await enrollmentModel.create({
           userId: buyerId,
@@ -82,10 +82,9 @@ function createCheckoutService({ database, userModel, courseModel, enrollmentMod
           status,
         });
         await enrollmentModel.addAuditLog(`Checkout curso ${input.courseId} por ${buyerId}`);
-        return { userId: buyerId, enrollmentId: newEnrollmentId };
+        return newEnrollmentId;
       });
 
-      cache.set(`last_checkout_${userId}`, course.title);
       return { enrollment_id: enrollmentId };
     },
   };

@@ -532,6 +532,11 @@ Critério atendido em todos os projetos:
     - datas passaram a sair em ISO 8601;
     - dependências mortas foram removidas e o `flask-cors` subiu de 4.0.0 para 6.0.1 (vulnerabilidades conhecidas);
     - 404/405 deixaram de virar 500.
+- **Correção pós-revisão (cache sem limite no Projeto 2):** o finding HIGH de estado global do `audit-project-2.md` recomendava um cache escopado "com limite/TTL", mas a Fase 3 só trocou o `globalCache` de módulo por um `new Map()` criado em `createApp` (`src/app.js:17`). O `checkoutService` gravava uma chave `last_checkout_<userId>` por comprador e nunca removia nada, então o cache continuava crescendo sem teto, e o único consumidor era `cache.size` no `/health`. A causa estava de novo na skill: o padrão 8 do playbook usava literalmente `this.cache = new Map()` como "depois". Para resolver isso:
+  - reescrevi o **padrão 8 do `refactoring-playbook.md`** com uma regra de decisão: primeiro procurar leituras reais do cache; cache só escrito (ou do qual só se lê `size`/`len`) é estado morto e deve ser **removido**; cache lido de fato vira um `BoundedCache` com `maxEntries` e `ttlMs` vindos da config (ou `cachetools.TTLCache` em Python). O padrão deixa explícito que mover um `Map` sem limite para o composition root não resolve o finding;
+  - o `anti-pattern-catalog.md` (item 9, Global Mutable State) ganhou dois sinais de detecção: cache sem teto nem TTL mesmo quando injetado, e cache só escrito;
+  - o `validation-checklist.md` passou a exigir evidência de remoção ou de limite (teste de evicção) quando o finding envolve cache;
+  - no `ecommerce-api-legacy`, apliquei o caso "cache só escrito": removi o `Map` de `src/app.js`, a escrita em `services/checkoutService.js` e o campo `cacheKeys` do `/health` (que não existia na API original). O smoke test ganhou uma verificação de que o `/health` não expõe mais estado de cache, e `grep -rn cache src/` não retorna nada.
 
 ## C) Resultados
 
@@ -941,13 +946,14 @@ Rastreabilidade dos findings do `audit-project-1.md` para a Fase 3:
 
 Verificações extras via `app.test_client()`: o boot recusa uma rota registrada sem política (`RuntimeError: Rotas sem politica de acesso: /vazada`), um token expirado recebe `401 Token expirado` e o preflight `OPTIONS` de CORS responde `200` sem token.
 
-**Projeto 2 — `ecommerce-api-legacy` (Express): 28/28 verificações OK** (após a Fase 3 incremental; script versionado em `ecommerce-api-legacy/scripts/smoke-test.js`)
+**Projeto 2 — `ecommerce-api-legacy` (Express): 29/29 verificações OK** (após a Fase 3 incremental e a remoção do cache sem limite; script versionado em `ecommerce-api-legacy/scripts/smoke-test.js`)
 
 ```text
 Frankenstein LMS rodando na porta 3101...
 -- rotas publicas
 OK  GET    /                                -> 200  
 OK  GET    /health                          -> 200  
+OK  health sem estado de cache global (cache write-only removido)
 -- checkout
 OK  POST   /api/checkout                    -> 200  sucesso (nomes descritivos)
 OK  envelope { success, message, data }
@@ -979,7 +985,7 @@ OK  GET    /api/admin/financial-report      -> 200  relatorio apos exclusao
 OK  matricula do usuario removido saiu do relatorio (sem orfaos)
 OK  GET    /nao-existe                      -> 404  rota inexistente
 
-28/28 verificacoes OK
+29/29 verificacoes OK
 ```
 
 Verificações extras: o boot recusa uma rota registrada sem política (`Rotas sem politica de acesso: GET /vazada`), e, sem `ADMIN_TOKEN` configurado, as rotas admin respondem `403 Acesso administrativo desabilitado neste ambiente`.
@@ -993,7 +999,7 @@ Verificações extras: o boot recusa uma rota registrada sem política (`Rotas s
 | Log com cartão e chave | HIGH | removido; só o error handler loga erros 5xx, sem payload |
 | Regra de negócio nos handlers | HIGH | `services/checkoutService.js`, `services/userService.js` |
 | SQL nos handlers HTTP | HIGH | `models/*`; o controller não acessa mais o `database` |
-| Estado global mutável | HIGH | cache `Map` injetado no `createApp`; `totalRevenue` removido |
+| Estado global mutável | HIGH | `globalCache` e `totalRevenue` removidos; o cache era só escrito (nenhuma leitura além de `size`), então foi eliminado em vez de virar um `Map` sem limite (padrão 8 revisado) |
 | Checkout sem transação | MEDIUM | `database.withTransaction()` serializado (5 checkouts simultâneos OK) |
 | N+1 no relatório | MEDIUM | `enrollmentModel.buildFinancialReport()` com JOIN único |
 | Exclusão deixa órfãos | MEDIUM | FKs `ON DELETE CASCADE` + exclusão transacional + 404 |

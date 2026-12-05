@@ -180,28 +180,64 @@ def validate_title(title):
         raise ValidationError("Título deve ter entre 3 e 200 caracteres")
 ```
 
-### 8. Substituir estado global por dependência explícita
+### 8. Substituir estado global por dependência explícita (cache limitado ou removido)
 
 Quando usar:
 
 - cache, conexão ou acumulador global afeta múltiplas requisições.
+
+Regra de decisão para caches — **mover o cache para uma instância injetada não resolve o finding sozinho**; um `Map`/`dict` sem teto continua crescendo a cada requisição:
+
+1. Procure as **leituras** do cache (`get`, `has`, `[key]`). Se ele só é escrito (ou só se lê `size`/`len`), é estado morto: **remova** o cache, as escritas e quem o injeta.
+2. Se há leitura real, use um cache **limitado**: teto de entradas (`maxEntries`, evicção da mais antiga/LRU) **e** expiração (`ttlMs`), com os dois valores vindos do módulo de config. Nunca entregue `new Map()`, `{}` ou `dict()` crus como cache.
+3. Acumuladores globais (`totalRevenue += ...`) viram consulta agregada no Model.
 
 Antes:
 
 ```javascript
 let globalCache = {};
 let totalRevenue = 0;
+function logAndCache(key, data) { globalCache[key] = data; }
 ```
 
-Depois:
+Depois (caso 1 — cache só escrito): remover `globalCache`, `logAndCache` e `totalRevenue`; o relatório de receita usa `SUM(...)` no Model.
+
+Depois (caso 2 — cache lido de fato):
 
 ```javascript
-class CacheService {
-  constructor() {
-    this.cache = new Map();
+// lib/boundedCache.js
+class BoundedCache {
+  constructor({ maxEntries, ttlMs, now = Date.now }) {
+    this.maxEntries = maxEntries;
+    this.ttlMs = ttlMs;
+    this.now = now;
+    this.entries = new Map();
+  }
+  get(key) {
+    const entry = this.entries.get(key);
+    if (!entry) return undefined;
+    if (entry.expiresAt <= this.now()) { this.entries.delete(key); return undefined; }
+    this.entries.delete(key); this.entries.set(key, entry); // LRU: renova posição
+    return entry.value;
+  }
+  set(key, value) {
+    this.entries.delete(key);
+    this.entries.set(key, { value, expiresAt: this.now() + this.ttlMs });
+    while (this.entries.size > this.maxEntries) {
+      this.entries.delete(this.entries.keys().next().value); // evicta o mais antigo
+    }
   }
 }
+
+// app.js (composition root)
+const cache = new BoundedCache({ maxEntries: settings.cacheMaxEntries, ttlMs: settings.cacheTtlMs });
 ```
+
+```python
+# Python: cachetools.TTLCache(maxsize=settings.CACHE_MAX_ENTRIES, ttl=settings.CACHE_TTL_SECONDS)
+```
+
+Validação: o smoke test deve provar o limite (inserir `maxEntries + N` chaves e conferir que o tamanho não passa do teto) ou, no caso 1, que nenhum símbolo de cache sobrou (`grep -rn "cache" src/`).
 
 ### 9. Reduzir N+1 com eager loading, join ou consulta agregada
 

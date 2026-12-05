@@ -51,7 +51,8 @@ const buyer = (overrides = {}) => ({
 
   console.log("-- rotas publicas");
   await check("GET", "/", 200);
-  await check("GET", "/health", 200);
+  const health = await check("GET", "/health", 200);
+  expect(!("cacheKeys" in health), "health sem estado de cache global (cache write-only removido)");
 
   console.log("-- checkout");
   const created = await check("POST", "/api/checkout", 200, "sucesso (nomes descritivos)", { body: buyer() });

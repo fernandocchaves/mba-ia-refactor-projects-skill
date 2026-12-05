@@ -2,7 +2,7 @@ const { AppError } = require("../lib/errors");
 
 // Autorizacao fica no middleware central (src/middlewares/auth.js);
 // o controller apenas faz binding HTTP e delega para services/models.
-function createApiController({ settings, enrollmentModel, checkoutService, userService, cache }) {
+function createApiController({ settings, enrollmentModel, checkoutService, userService }) {
   return {
     index(_req, res) {
       res.status(200).json({
@@ -22,7 +22,6 @@ function createApiController({ settings, enrollmentModel, checkoutService, userS
         status: "ok",
         service: "frankenstein-lms",
         env: settings.env,
-        cacheKeys: cache.size,
       });
     },
 

@@ -14,7 +14,6 @@ const { createUserService } = require("./services/userService");
 async function createApp() {
   const app = express();
   const database = new DatabaseClient(settings.dbPath);
-  const cache = new Map();
 
   await initializeDatabase(database);
 
@@ -26,7 +25,6 @@ async function createApp() {
     userModel,
     courseModel,
     enrollmentModel,
-    cache,
   });
   const userService = createUserService({ database, userModel });
   const controller = createApiController({
@@ -34,7 +32,6 @@ async function createApp() {
     enrollmentModel,
     checkoutService,
     userService,
-    cache,
   });
 
   app.use(express.json());

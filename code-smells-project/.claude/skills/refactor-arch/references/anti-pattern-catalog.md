@@ -104,6 +104,8 @@ Use este catálogo na Fase 2 para detectar achados arquiteturais, de segurança,
 - Descrição: estado compartilhado global controla fluxo ou guarda dados de execução.
 - Sinais de detecção:
   - caches em objeto global;
+  - cache `Map`/`dict` sem teto de entradas nem TTL, mesmo quando injetado (cresce uma chave por usuário/requisição e nunca remove);
+  - cache só escrito, nunca lido (apenas `size`/`len` consultado) — estado morto;
   - conexões singleton sem ciclo de vida claro;
   - variáveis mutáveis usadas por múltiplas requisições.
 
